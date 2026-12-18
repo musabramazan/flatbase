@@ -1,0 +1,27 @@
+{
+  "name": "yunus-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev --port 4321",
+    "build": "nuxt build",
+    "generate": "nuxt generate",
+    "preview": "wrangler dev -c wrangler.jsonc --port 4321",
+    "deploy": "nuxt generate && wrangler deploy -c wrangler.jsonc",
+    "postinstall": "nuxt prepare"
+  },
+  "dependencies": {
+    "@iconify-json/lucide": "^1.2.40",
+    "@iconify-json/simple-icons": "^1.2.35",
+    "@nuxt/content": "^3.5.1",
+    "@nuxt/ui": "^4.0.1",
+    "better-sqlite3": "^11.9.1",
+    "nuxt": "^4.0.0",
+    "tailwindcss": "^4.1.4",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "wrangler": "~4.80.0"
+  }
+}

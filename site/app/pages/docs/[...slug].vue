@@ -1,0 +1,93 @@
+<script setup lang="ts">
+import type { ContentNavigationItem } from "@nuxt/content";
+import { findPageBreadcrumb } from "@nuxt/content/utils";
+import { mapContentNavigation } from "@nuxt/ui/utils/content";
+
+definePageMeta({
+  layout: "docs",
+});
+
+const route = useRoute();
+const navigation = inject<Ref<ContentNavigationItem[] | null>>("navigation");
+
+const normalizedPath = computed(() => {
+  const p = route.path.replace(/\/+$/, "");
+  return p || "/docs";
+});
+
+const { data: page } = await useAsyncData(
+  () => `doc-${normalizedPath.value}`,
+  () => queryCollection("docs").path(normalizedPath.value).first()
+);
+
+if (!page.value) {
+  throw createError({
+    statusCode: 404,
+    statusMessage: "Documentation page not found",
+    fatal: true,
+  });
+}
+
+const { data: surround } = await useAsyncData(
+  () => `doc-surround-${normalizedPath.value}`,
+  () => queryCollectionItemSurroundings("docs", normalizedPath.value, { fields: ["description"] })
+);
+
+const breadcrumb = computed(() => {
+  if (!navigation?.value || !page.value) return [];
+  return mapContentNavigation(findPageBreadcrumb(navigation.value, page.value.path));
+});
+
+const communityLinks = [
+  {
+    icon: "i-simple-icons-github",
+    label: "View on GitHub",
+    to: "https://github.com/mosaabramadan/yunus",
+    target: "_blank",
+  },
+  {
+    icon: "i-lucide-rocket",
+    label: "Deploy to Cloudflare",
+    to: "https://deploy.workers.cloudflare.com/?url=https://github.com/mosaabramadan/yunus",
+    target: "_blank",
+  },
+];
+
+useSeoMeta({
+  title: () => page.value?.title ?? "Documentation",
+  description: () => page.value?.description ?? "",
+});
+</script>
+
+<template>
+  <UPage v-if="page">
+    <UPageHeader
+      :title="page.title"
+      :description="page.description"
+      :headline="page.category ?? 'Documentation'"
+    >
+      <template v-if="breadcrumb.length" #headline>
+        <UBreadcrumb :items="breadcrumb" class="mb-2" />
+      </template>
+    </UPageHeader>
+
+    <UPageBody>
+      <ContentRenderer :value="page" />
+
+      <USeparator class="my-8" />
+
+      <UContentSurround :surround="surround" />
+    </UPageBody>
+
+    <template #right>
+      <UContentToc :links="page.body?.toc?.links ?? []" title="On this page" highlight>
+        <template #bottom>
+          <div class="mt-6 space-y-3 border-t border-default pt-6">
+            <p class="text-xs font-semibold uppercase tracking-wider text-muted">Resources</p>
+            <UPageLinks :links="communityLinks" />
+          </div>
+        </template>
+      </UContentToc>
+    </template>
+  </UPage>
+</template>
