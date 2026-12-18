@@ -1,0 +1,5 @@
+JWT_SECRET=replace-with-at-least-32-random-bytes-hex
+# Optional comma-separated origins for cross-origin API calls (e.g. https://app.example.com)
+# ALLOWED_ORIGINS=
+# Optional local-dev override to permit loopback/private webhook destinations
+# ALLOW_PRIVATE_WEBHOOKS=false

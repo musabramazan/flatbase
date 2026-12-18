@@ -1,0 +1,54 @@
+{
+  "name": "yunus",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.worker.json && vue-tsc --noEmit -p tsconfig.app.json",
+    "cf-typegen": "wrangler types",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "db:seed:demo": "wrangler d1 execute DB --local --file=examples/demo_schema.sql",
+    "db:reset:local": "rm -rf .wrangler/state/v3/d1 && wrangler d1 migrations apply DB --local",
+    "deploy": "pnpm run security:static && vite build && wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "deploy:setup": "node scripts/deploy-setup.mjs",
+    "security:static": "node scripts/security-check.mjs --static-only",
+    "security:check": "node scripts/security-check.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "hono": "^4.7.0",
+    "lucide-vue-next": "^0.511.0",
+    "reka-ui": "^2.2.0",
+    "tailwind-merge": "^3.0.2",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0",
+    "zod": "^4.5.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "1.31.0",
+    "@tailwindcss/vite": "^4.0.9",
+    "@types/node": "^20.17.0",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "tailwindcss": "^4.0.9",
+    "typescript": "^5.7.3",
+    "vite": "^6.3.5",
+    "vitest": "^4.1.0",
+    "vue-tsc": "^2.2.0",
+    "wrangler": "~4.80.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "undici": "^7.30.1"
+    },
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "sharp",
+      "workerd"
+    ]
+  }
+}
