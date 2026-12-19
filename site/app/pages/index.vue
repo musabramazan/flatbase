@@ -28,42 +28,42 @@ const featureCards = [
     description:
       "Reads SQLite sqlite_master & PRAGMA metadata at runtime. Keep standard SQL migrations with optional _cms_* presentation overlays.",
     icon: "i-lucide-database",
-    to: "/docs/schema-sdk",
+    to: "/docs/data-and-studio/schema-and-ddl",
   },
   {
     title: "Relational REST & Aggregations",
     description:
       "Nested M2O/O2M/M2M hydration (?fields=*,author_id.name), deep filter AST, sorting, pagination, and SQL groupBy aggregations.",
     icon: "i-lucide-braces",
-    to: "/docs/rest-api",
+    to: "/docs/data-and-studio/rest-api",
   },
   {
     title: "Visual RBAC & Scoped Keys",
     description:
       "Compose roles, policies, field allowlists, and row-level rules visually or in JSON. Issue scoped API keys and single-use invites.",
     icon: "i-lucide-shield-check",
-    to: "/docs/rbac",
+    to: "/docs/auth-and-security/rbac-and-rules",
   },
   {
     title: "Opt-In Multi-Tenancy",
     description:
       "Single-tenant out of the box when _cms_tenants is empty. Add tenants for automatic $CURRENT_TENANT isolation and instant 403 suspension.",
     icon: "i-lucide-building-2",
-    to: "/docs/multi-tenancy",
+    to: "/docs/auth-and-security/multi-tenancy",
   },
   {
     title: "Durable Objects Realtime",
     description:
       "Per-collection and per-tenant WebSocket Hibernation hubs with short-lived tickets, live Studio updates, and SDK client.subscribe().",
     icon: "i-lucide-radio",
-    to: "/docs/realtime",
+    to: "/docs/platform/realtime",
   },
   {
     title: "Native MCP & Private R2 Media",
     description:
       "Built-in Streamable HTTP /api/mcp server with 8 RBAC-enforced tools, plus R2 signed expiring URLs and streamed >25 MB uploads.",
     icon: "i-lucide-sparkles",
-    to: "/docs/mcp",
+    to: "/docs/ai-and-mcp/mcp-server",
   },
 ];
 

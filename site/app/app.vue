@@ -21,47 +21,49 @@ const headerItems = computed<NavigationMenuItem[]>(() => [
   },
   {
     label: "Quickstart",
-    to: "/docs/quickstart",
+    to: "/docs/getting-started/quickstart",
   },
   {
     label: "REST API",
-    to: "/docs/rest-api",
+    to: "/docs/data-and-studio/rest-api",
   },
   {
     label: "Multi-Tenancy",
-    to: "/docs/multi-tenancy",
+    to: "/docs/auth-and-security/multi-tenancy",
   },
   {
     label: "MCP",
-    to: "/docs/mcp",
+    to: "/docs/ai-and-mcp/mcp-server",
   },
 ]);
 
 const footerColumns: FooterColumn[] = [
   {
-    label: "Documentation",
+    label: "Getting Started",
     children: [
-      { label: "Introduction", to: "/docs" },
-      { label: "Quickstart", to: "/docs/quickstart" },
-      { label: "Deploy to Cloudflare", to: "/docs/deployment" },
-      { label: "Schema & Typed SDK", to: "/docs/schema-sdk" },
+      { label: "Introduction", to: "/docs/getting-started/introduction" },
+      { label: "Quickstart", to: "/docs/getting-started/quickstart" },
+      { label: "Deploy to Cloudflare", to: "/docs/getting-started/deployment" },
+      { label: "Studio Guide", to: "/docs/data-and-studio/studio-guide" },
     ],
   },
   {
-    label: "Platform",
+    label: "Data & Security",
     children: [
-      { label: "Relational REST API", to: "/docs/rest-api" },
-      { label: "RBAC & Rule Builder", to: "/docs/rbac" },
-      { label: "Opt-In Multi-Tenancy", to: "/docs/multi-tenancy" },
-      { label: "Files & R2 Storage", to: "/docs/files-r2" },
+      { label: "Relational REST API", to: "/docs/data-and-studio/rest-api" },
+      { label: "Schema & Typed SDK", to: "/docs/data-and-studio/sdk-and-openapi" },
+      { label: "Authentication", to: "/docs/auth-and-security/authentication" },
+      { label: "RBAC & Rule Builder", to: "/docs/auth-and-security/rbac-and-rules" },
+      { label: "Opt-In Multi-Tenancy", to: "/docs/auth-and-security/multi-tenancy" },
     ],
   },
   {
-    label: "Realtime & AI",
+    label: "Platform & AI",
     children: [
-      { label: "Durable Objects Realtime", to: "/docs/realtime" },
-      { label: "Flows & Automations", to: "/docs/flows" },
-      { label: "Built-in MCP Server", to: "/docs/mcp" },
+      { label: "Files & R2 Storage", to: "/docs/platform/files-and-r2" },
+      { label: "Durable Objects Realtime", to: "/docs/platform/realtime" },
+      { label: "Flows & Webhooks", to: "/docs/platform/flows-and-webhooks" },
+      { label: "Built-in MCP Server", to: "/docs/ai-and-mcp/mcp-server" },
       {
         label: "GitHub Repository",
         to: "https://github.com/mosaabramadan/yunus",

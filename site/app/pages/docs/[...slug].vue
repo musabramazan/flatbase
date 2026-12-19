@@ -33,9 +33,23 @@ const { data: surround } = await useAsyncData(
   () => queryCollectionItemSurroundings("docs", normalizedPath.value, { fields: ["description"] })
 );
 
+function firstLeafPath(node: ContentNavigationItem | undefined): string | undefined {
+  if (!node) return undefined;
+  if (node.page !== false && !node.children?.length) return node.path;
+  if (node.children?.length) return firstLeafPath(node.children[0]);
+  return node.path;
+}
+
 const breadcrumb = computed(() => {
   if (!navigation?.value || !page.value) return [];
-  return mapContentNavigation(findPageBreadcrumb(navigation.value, page.value.path));
+  const raw = findPageBreadcrumb(navigation.value, page.value.path);
+  return mapContentNavigation(raw).map((item, idx) => {
+    const node = raw[idx];
+    if (node?.children?.length && node.page === false) {
+      return { ...item, to: firstLeafPath(node) };
+    }
+    return item;
+  });
 });
 
 const communityLinks = [
