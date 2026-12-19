@@ -1,3 +1,10 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/yunus-logo-dark.svg" />
+    <img src="docs/assets/yunus-logo.svg" alt="Yunus" width="44" height="44" />
+  </picture>
+</p>
+
 # Yunus
 
 A Cloudflare-native headless CMS, data studio, and backend for D1.
