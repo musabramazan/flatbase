@@ -15,14 +15,12 @@ import {
 } from "lucide-vue-next";
 import type { FieldMeta, PortableSchemaSnapshot } from "@shared/types";
 import { apiFetch, apiFetchText } from "@/lib/api";
-import { humanizeName } from "@/lib/utils";
 import { useAuthStore } from "@/stores/auth";
 import { useSchemaStore } from "@/stores/schema";
 import Badge from "@/components/ui/Badge.vue";
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import Dialog from "@/components/ui/Dialog.vue";
-import Switch from "@/components/ui/Switch.vue";
 import SchemaErd from "@/components/SchemaErd.vue";
 import CreateCollectionDrawer from "@/components/CreateCollectionDrawer.vue";
 import FieldEditorDrawer from "@/components/FieldEditorDrawer.vue";
@@ -32,7 +30,7 @@ const router = useRouter();
 const schemaStore = useSchemaStore();
 const auth = useAuthStore();
 
-const activeTab = ref<"erd" | "inspector" | "codegen">("erd");
+const activeTab = ref<"inspector" | "erd" | "codegen">("inspector");
 const showSystem = ref(false);
 const selectedName = ref<string | null>(null);
 
@@ -103,10 +101,6 @@ watch(
 
 const selectedCollection = computed(
   () => displayedCollections.value.find((c) => c.collection === selectedName.value) ?? null
-);
-
-const incomingRelations = computed(() =>
-  displayedRelations.value.filter((r) => r.oneCollection === selectedName.value)
 );
 
 const activeCodeOutput = computed(() => {
@@ -223,12 +217,7 @@ function downloadCodegen() {
         </p>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2.5">
-        <label class="flex items-center gap-2 text-xs font-medium text-muted cursor-pointer">
-          <Switch v-model="showSystem" />
-          <span>Show _cms_*</span>
-        </label>
-
+      <div class="flex flex-wrap items-center gap-2">
         <Button
           variant="outline"
           size="md"
@@ -264,17 +253,17 @@ function downloadCodegen() {
       </button>
     </div>
 
-    <!-- Underline Tabs -->
+    <!-- Underline Tabs: Fields first, Diagram & Export on demand -->
     <div class="flex items-center gap-6 border-b border-rule text-[13px]">
       <button
         v-for="tab in [
-          { id: 'erd', label: 'Visual ERD' },
-          { id: 'inspector', label: 'Table Inspector' },
-          ...(isAdmin ? [{ id: 'codegen', label: 'TypeScript & SQL' }] : []),
+          { id: 'inspector', label: 'Fields' },
+          { id: 'erd', label: 'Diagram' },
+          ...(isAdmin ? [{ id: 'codegen', label: 'Export' }] : []),
         ]"
         :key="tab.id"
         type="button"
-        @click="activeTab = tab.id as 'erd' | 'inspector' | 'codegen'"
+        @click="activeTab = tab.id as 'inspector' | 'erd' | 'codegen'"
         :class="[
           'relative pb-2.5 transition-colors cursor-pointer',
           activeTab === tab.id
@@ -290,117 +279,48 @@ function downloadCodegen() {
       </button>
     </div>
 
-    <!-- Visual ERD Tab -->
-    <div
-      v-if="activeTab === 'erd'"
-      class="grid items-start gap-5 lg:grid-cols-[1fr_320px]"
-    >
+    <!-- Full-Width Visual ERD Tab (on demand) -->
+    <div v-if="activeTab === 'erd'" class="space-y-3">
+      <div
+        v-if="selectedCollection"
+        class="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-line bg-surface px-4 py-2.5 text-xs"
+      >
+        <div class="flex items-center gap-2">
+          <span class="font-mono font-semibold text-ink">{{ selectedCollection.collection }}</span>
+          <span class="text-faint">
+            {{ selectedCollection.fields.length }} fields · {{ selectedCollection.rowCount ?? 0 }} rows
+          </span>
+        </div>
+        <div class="flex items-center gap-3">
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 font-medium text-accent hover:underline cursor-pointer"
+            @click="activeTab = 'inspector'"
+          >
+            <span>Edit fields</span>
+            <ArrowRight class="h-3 w-3" />
+          </button>
+          <RouterLink
+            v-if="!selectedCollection.isSystem"
+            :to="`/content/${selectedCollection.collection}`"
+            class="inline-flex items-center gap-1 font-medium text-muted hover:text-ink"
+          >
+            <span>Open in Content</span>
+            <ArrowRight class="h-3 w-3" />
+          </RouterLink>
+        </div>
+      </div>
+
       <SchemaErd
         :collections="displayedCollections"
         :relations="displayedRelations"
         :selected-collection="selectedName"
         @select="(name) => (selectedName = name)"
       />
-
-      <!-- Selected Table Summary Rail -->
-      <Card v-if="selectedCollection" class="overflow-hidden">
-        <div class="border-b border-rule bg-subtle px-4 py-3.5">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h2 class="text-[14px] font-semibold text-ink">
-                {{ humanizeName(selectedCollection.collection) }}
-              </h2>
-              <p class="font-mono text-[11px] text-faint">
-                {{ selectedCollection.collection }} · {{ selectedCollection.rowCount ?? 0 }} rows
-              </p>
-            </div>
-            <Badge v-if="selectedCollection.isSystem" variant="neutral">System</Badge>
-            <Badge v-else variant="accent">{{ selectedCollection.type }}</Badge>
-          </div>
-
-          <div class="mt-3 flex items-center justify-between gap-2">
-            <RouterLink
-              v-if="!selectedCollection.isSystem"
-              :to="`/content/${selectedCollection.collection}`"
-              class="inline-flex items-center gap-1 text-xs font-medium text-ink hover:text-accent"
-            >
-              <span>Open in Content</span>
-              <ArrowRight class="h-3.5 w-3.5" />
-            </RouterLink>
-            <Button
-              v-if="isAdmin && !selectedCollection.isSystem"
-              variant="outline"
-              size="sm"
-              @click="openAddField"
-            >
-              <Plus class="h-3 w-3" />
-              <span>Add Field</span>
-            </Button>
-          </div>
-        </div>
-
-        <div class="divide-y divide-rule">
-          <button
-            v-for="field in selectedCollection.fields"
-            :key="field.name"
-            type="button"
-            @click="openEditField(field)"
-            :class="[
-              'flex w-full items-center justify-between gap-2 px-4 py-2 text-left text-xs',
-              isAdmin && !selectedCollection.isSystem
-                ? 'hover:bg-subtle cursor-pointer'
-                : 'cursor-default',
-            ]"
-          >
-            <span class="flex min-w-0 items-center gap-1.5">
-              <Key v-if="field.isPrimaryKey" class="h-3 w-3 shrink-0 text-accent" />
-              <span class="truncate font-mono text-ink">{{ field.name }}</span>
-            </span>
-            <span class="shrink-0 font-mono text-[11px] text-faint">
-              {{ field.sqlType }}
-            </span>
-          </button>
-        </div>
-
-        <div
-          v-if="selectedCollection.relations.length > 0 || incomingRelations.length > 0"
-          class="space-y-2 border-t border-rule bg-subtle px-4 py-3"
-        >
-          <p class="text-[11px] font-medium text-faint">Foreign Keys</p>
-          <div
-            v-for="rel in selectedCollection.relations"
-            :key="`${rel.manyCollection}.${rel.manyField}`"
-            class="flex items-center justify-between font-mono text-[11px]"
-          >
-            <span class="text-ink">{{ rel.manyField }}</span>
-            <button
-              type="button"
-              class="text-accent hover:underline cursor-pointer"
-              @click="selectedName = rel.oneCollection"
-            >
-              → {{ rel.oneCollection }}.{{ rel.onePrimaryKey }}
-            </button>
-          </div>
-          <div
-            v-for="rel in incomingRelations"
-            :key="`in:${rel.manyCollection}.${rel.manyField}`"
-            class="flex items-center justify-between font-mono text-[11px]"
-          >
-            <button
-              type="button"
-              class="text-muted hover:text-accent hover:underline cursor-pointer"
-              @click="selectedName = rel.manyCollection"
-            >
-              ← {{ rel.manyCollection }}.{{ rel.manyField }}
-            </button>
-            <span class="text-faint">ON DELETE {{ rel.onDelete }}</span>
-          </div>
-        </div>
-      </Card>
     </div>
 
-    <!-- Full-Width Table Inspector Tab (Table list lives in StudioShell contextual sidebar) -->
-    <div v-else-if="activeTab === 'inspector'">
+    <!-- Default Full-Width Fields View -->
+    <div v-else-if="activeTab === 'inspector'" class="space-y-4">
       <Card v-if="selectedCollection" class="overflow-hidden">
         <div
           class="flex flex-wrap items-center justify-between gap-3 border-b border-rule bg-subtle px-5 py-3.5"
@@ -417,6 +337,14 @@ function downloadCodegen() {
           </div>
 
           <div class="flex items-center gap-2">
+            <RouterLink
+              v-if="!selectedCollection.isSystem"
+              :to="`/content/${selectedCollection.collection}`"
+              class="inline-flex h-7 items-center gap-1 rounded-[5px] border border-line bg-surface px-2.5 text-xs font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
+            >
+              <span>Open in Content</span>
+              <ArrowRight class="h-3 w-3" />
+            </RouterLink>
             <Button
               v-if="isAdmin && !selectedCollection.isSystem"
               variant="outline"

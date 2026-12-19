@@ -73,10 +73,20 @@ function serializeDelivery(row: RawDeliveryRow): CmsWebhookDelivery {
 
 webhookRoutes.get("/", async (c) => {
   const res = await c.env.DB.prepare(
-    "SELECT * FROM _cms_webhooks ORDER BY created_at DESC, name ASC"
-  ).all<RawWebhookRow>();
+    `SELECT w.*,
+            (SELECT d.success FROM _cms_webhook_deliveries d WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1) AS last_success,
+            (SELECT d.error FROM _cms_webhook_deliveries d WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1) AS last_error
+     FROM _cms_webhooks w
+     ORDER BY w.created_at DESC, w.name ASC`
+  ).all<RawWebhookRow & { last_success: number | null; last_error: string | null }>();
   const rows = res.results ?? [];
-  return c.json({ data: rows.map(serializeWebhookRow) });
+  return c.json({
+    data: rows.map((row) => ({
+      ...serializeWebhookRow(row),
+      last_success: row.last_success === null || row.last_success === undefined ? null : Boolean(row.last_success),
+      last_error: row.last_error ?? null,
+    })),
+  });
 });
 
 webhookRoutes.post("/", async (c) => {

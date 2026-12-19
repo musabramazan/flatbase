@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import {
+  AlertTriangle,
   ArrowRight,
   Braces,
   Check,
+  ChevronDown,
   Copy,
   Database,
   Download,
   FileText,
   History,
+  KeyRound,
   Link2,
   Plus,
   RefreshCw,
@@ -18,6 +21,9 @@ import {
   Table2,
   Tag,
   Users,
+  Webhook,
+  Workflow,
+  X,
 } from "lucide-vue-next";
 import type { ActivityAction, CmsActivityEntry } from "@shared/types";
 import { apiFetch, apiFetchText } from "@/lib/api";
@@ -33,14 +39,63 @@ interface HealthResponse {
   realtime: boolean;
 }
 
+interface FlowSummary {
+  id: string;
+  name: string;
+  status: string;
+  last_status: string | null;
+}
+
+interface WebhookSummary {
+  id: string;
+  name: string;
+  status: string;
+  last_success: boolean | null;
+  last_error: string | null;
+}
+
+interface OperationalAlert {
+  id: string;
+  kind: "flow" | "webhook";
+  title: string;
+  detail: string;
+  to: string;
+}
+
 const auth = useAuthStore();
 const schemaStore = useSchemaStore();
 
 const recentActivity = ref<CmsActivityEntry[]>([]);
 const loadingActivity = ref(false);
 const health = ref<HealthResponse | null>(null);
-const copiedMcp = ref(false);
+const operationalAlerts = ref<OperationalAlert[]>([]);
+
+const mcpMenuOpen = ref(false);
+const mcpMenuRef = ref<HTMLElement | null>(null);
+const mcpStatus = ref<string | null>(null);
+const mintingMcp = ref(false);
 const downloadingSdk = ref(false);
+
+const apiKeysLoaded = ref(false);
+const hasApiKeys = ref(true);
+const mcpCardDismissed = ref(false);
+const mcpGuideOpen = ref(false);
+const mcpJustConfigured = ref(false);
+
+const MCP_DISMISS_KEY = "yunus:mcp-callout-dismissed";
+
+const showMcpCallout = computed(
+  () => isAdmin.value && apiKeysLoaded.value && !hasApiKeys.value && !mcpCardDismissed.value
+);
+
+function dismissMcpCallout() {
+  mcpCardDismissed.value = true;
+  try {
+    localStorage.setItem(MCP_DISMISS_KEY, "1");
+  } catch {
+    // Ignore storage failures
+  }
+}
 
 const isAdmin = computed(() => Boolean(auth.state.user?.admin_access));
 
@@ -60,32 +115,71 @@ async function loadHealth() {
   }
 }
 
-async function loadRecentActivity() {
+async function loadOperationalSignals() {
   if (!isAdmin.value) return;
   loadingActivity.value = true;
   try {
-    const res = await apiFetch<{ data: CmsActivityEntry[] }>("/api/activity?limit=8");
-    recentActivity.value = res.data;
-  } catch {
-    recentActivity.value = [];
+    const [actRes, flowsRes, hooksRes, keysRes] = await Promise.allSettled([
+      apiFetch<{ data: CmsActivityEntry[] }>("/api/activity?limit=8"),
+      apiFetch<{ data: FlowSummary[] }>("/api/flows"),
+      apiFetch<{ data: WebhookSummary[] }>("/api/webhooks"),
+      apiFetch<{ data: Array<{ id: string }> }>("/api/keys"),
+    ]);
+
+    if (keysRes.status === "fulfilled") {
+      hasApiKeys.value = (keysRes.value.data?.length ?? 0) > 0;
+      apiKeysLoaded.value = true;
+    }
+
+    if (actRes.status === "fulfilled") {
+      recentActivity.value = actRes.value.data;
+    }
+
+    const alerts: OperationalAlert[] = [];
+    if (flowsRes.status === "fulfilled") {
+      for (const f of flowsRes.value.data) {
+        if (f.last_status === "error") {
+          alerts.push({
+            id: `flow-${f.id}`,
+            kind: "flow",
+            title: `Flow "${f.name}" failed`,
+            detail: "Last run exited with error",
+            to: "/flows",
+          });
+        }
+      }
+    }
+    if (hooksRes.status === "fulfilled") {
+      for (const w of hooksRes.value.data) {
+        if (w.last_success === false) {
+          alerts.push({
+            id: `hook-${w.id}`,
+            kind: "webhook",
+            title: `Webhook "${w.name}" failed`,
+            detail: w.last_error || "Last delivery returned non-2xx",
+            to: "/webhooks",
+          });
+        }
+      }
+    }
+    operationalAlerts.value = alerts;
   } finally {
     loadingActivity.value = false;
   }
 }
 
 async function refreshAll() {
-  await Promise.all([schemaStore.fetchSchema(true), loadHealth(), loadRecentActivity()]);
+  await Promise.all([schemaStore.fetchSchema(true), loadHealth(), loadOperationalSignals()]);
 }
 
-async function copyMcpConfig() {
-  const origin = window.location.origin;
-  const snippet = JSON.stringify(
+function buildMcpSnippet(token: string) {
+  return JSON.stringify(
     {
       mcpServers: {
         yunus: {
-          url: `${origin}/api/mcp`,
+          url: `${window.location.origin}/api/mcp`,
           headers: {
-            Authorization: "Bearer <YOUR_YUNUS_API_KEY>",
+            Authorization: `Bearer ${token}`,
           },
         },
       },
@@ -93,14 +187,52 @@ async function copyMcpConfig() {
     null,
     2
   );
+}
+
+async function copyTextFeedback(text: string, label: string) {
   try {
-    await navigator.clipboard.writeText(snippet);
-    copiedMcp.value = true;
+    await navigator.clipboard.writeText(text);
+    mcpStatus.value = label;
     setTimeout(() => {
-      copiedMcp.value = false;
-    }, 2000);
+      mcpStatus.value = null;
+    }, 2600);
   } catch {
-    // Clipboard unavailable
+    mcpStatus.value = "Copy failed";
+  }
+}
+
+async function copyMcpTemplate() {
+  mcpMenuOpen.value = false;
+  await copyTextFeedback(buildMcpSnippet("<YOUR_YUNUS_API_KEY>"), "Template copied");
+}
+
+async function mintAndCopyMcp(scope: "read" | "*") {
+  if (mintingMcp.value) return;
+  mintingMcp.value = true;
+  mcpMenuOpen.value = false;
+  try {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const keyName = scope === "*" ? `MCP Builder (${stamp})` : `MCP Read-Only (${stamp})`;
+    const res = await apiFetch<{ data: { token: string } }>("/api/keys", {
+      method: "POST",
+      body: JSON.stringify({
+        name: keyName,
+        scopes: [scope],
+      }),
+    });
+    await copyTextFeedback(
+      buildMcpSnippet(res.data.token),
+      scope === "*" ? "Builder key minted & copied" : "Read-only key minted & copied"
+    );
+    mcpJustConfigured.value = true;
+    mcpGuideOpen.value = true;
+  } catch {
+    mcpStatus.value = "Failed to mint key";
+    setTimeout(() => {
+      mcpStatus.value = null;
+    }, 2600);
+  } finally {
+    mintingMcp.value = false;
   }
 }
 
@@ -123,9 +255,25 @@ async function downloadSdk() {
   }
 }
 
+function onDocumentClick(event: MouseEvent) {
+  if (mcpMenuOpen.value && mcpMenuRef.value && !mcpMenuRef.value.contains(event.target as Node)) {
+    mcpMenuOpen.value = false;
+  }
+}
+
 onMounted(() => {
+  try {
+    mcpCardDismissed.value = localStorage.getItem(MCP_DISMISS_KEY) === "1";
+  } catch {
+    mcpCardDismissed.value = false;
+  }
   loadHealth();
-  loadRecentActivity();
+  loadOperationalSignals();
+  document.addEventListener("click", onDocumentClick);
+});
+
+onUnmounted(() => {
+  document.removeEventListener("click", onDocumentClick);
 });
 
 function iconForCollection(icon: string | null) {
@@ -243,15 +391,61 @@ function shortTime(ts: string): string {
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          class="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-line bg-ground px-2.5 text-[12px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-raised"
-          @click="copyMcpConfig"
-        >
-          <Check v-if="copiedMcp" class="h-3.5 w-3.5 text-positive" />
-          <Copy v-else class="h-3.5 w-3.5 text-muted" />
-          <span>{{ copiedMcp ? "MCP Config Copied" : "Copy MCP Config" }}</span>
-        </button>
+        <!-- 1-Click MCP Connect Dropdown -->
+        <div ref="mcpMenuRef" class="relative">
+          <button
+            type="button"
+            class="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-line bg-ground px-2.5 text-[12px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-raised disabled:opacity-50"
+            :disabled="mintingMcp"
+            @click="mcpMenuOpen = !mcpMenuOpen"
+          >
+            <Check v-if="mcpStatus" class="h-3.5 w-3.5 text-positive" />
+            <Sparkles v-else class="h-3.5 w-3.5 text-accent" />
+            <span>{{ mcpStatus || (mintingMcp ? "Minting key..." : "Connect MCP") }}</span>
+            <ChevronDown class="h-3 w-3 text-faint" />
+          </button>
+
+          <div
+            v-if="mcpMenuOpen"
+            class="absolute right-0 top-9 z-40 w-64 overflow-hidden rounded-[8px] border border-line bg-surface p-1 shadow-lg"
+          >
+            <button
+              type="button"
+              class="flex w-full items-start gap-2.5 rounded-[6px] px-2.5 py-2 text-left transition-colors hover:bg-raised"
+              @click="mintAndCopyMcp('read')"
+            >
+              <KeyRound class="mt-0.5 h-3.5 w-3.5 shrink-0 text-positive" />
+              <div class="min-w-0">
+                <p class="text-[12px] font-medium text-ink">Mint read-only key &amp; copy</p>
+                <p class="text-[11px] text-faint">Query items, aggregate &amp; fetch SDK</p>
+              </div>
+            </button>
+
+            <button
+              v-if="isAdmin"
+              type="button"
+              class="flex w-full items-start gap-2.5 rounded-[6px] px-2.5 py-2 text-left transition-colors hover:bg-raised"
+              @click="mintAndCopyMcp('*')"
+            >
+              <Sparkles class="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+              <div class="min-w-0">
+                <p class="text-[12px] font-medium text-ink">Mint builder key (*) &amp; copy</p>
+                <p class="text-[11px] text-faint">Full 21-tool schema, RBAC &amp; flow setup</p>
+              </div>
+            </button>
+
+            <div class="my-1 h-px bg-rule" />
+
+            <button
+              type="button"
+              class="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-muted transition-colors hover:bg-raised hover:text-ink"
+              @click="copyMcpTemplate"
+            >
+              <Copy class="h-3.5 w-3.5" />
+              <span>Copy template only</span>
+            </button>
+          </div>
+        </div>
 
         <button
           type="button"
@@ -271,6 +465,82 @@ function shortTime(ts: string): string {
           <span>API Sandbox</span>
         </RouterLink>
       </div>
+    </div>
+
+    <!-- Guided MCP Setup Callout (shown when no API keys exist yet) -->
+    <div
+      v-if="showMcpCallout"
+      class="rounded-[8px] border border-line bg-surface p-5"
+    >
+      <div class="flex items-start justify-between gap-4">
+        <div class="flex items-start gap-3">
+          <div
+            class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-rule bg-subtle text-accent"
+          >
+            <Sparkles class="h-4 w-4" />
+          </div>
+          <div class="space-y-1">
+            <h2 class="text-[14px] font-semibold text-ink">
+              {{ mcpJustConfigured ? "MCP config copied — paste into your AI app" : "Connect your AI assistant in one click" }}
+            </h2>
+            <p class="max-w-[64ch] text-[13px] leading-relaxed text-muted">
+              {{
+                mcpJustConfigured
+                  ? "We generated a dedicated API key and copied your ready-to-paste MCP configuration to your clipboard."
+                  : "Let Claude, Cursor, or Antigravity create collections, organize data, or answer questions about your workspace — no manual JSON editing required."
+              }}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="rounded-[5px] p-1 text-faint transition-colors hover:bg-raised hover:text-ink"
+          title="Dismiss"
+          aria-label="Dismiss MCP setup card"
+          @click="dismissMcpCallout"
+        >
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+
+      <div class="mt-4 flex flex-wrap items-center gap-2 pl-12">
+        <Button
+          size="md"
+          :disabled="mintingMcp"
+          @click="mintAndCopyMcp('read')"
+        >
+          <KeyRound class="h-3.5 w-3.5" />
+          <span>{{ mintingMcp ? "Setting up..." : "1-Click Setup (Read-Only)" }}</span>
+        </Button>
+
+        <Button
+          variant="outline"
+          size="md"
+          :disabled="mintingMcp"
+          @click="mintAndCopyMcp('*')"
+        >
+          <Sparkles class="h-3.5 w-3.5" />
+          <span>Builder Setup (Can Create Tables)</span>
+        </Button>
+
+        <button
+          type="button"
+          class="ml-1 text-[12px] font-medium text-muted transition-colors hover:text-ink"
+          @click="mcpGuideOpen = !mcpGuideOpen"
+        >
+          {{ mcpGuideOpen ? "Hide steps" : "How do I paste this?" }}
+        </button>
+      </div>
+
+      <ol
+        v-if="mcpGuideOpen"
+        class="mt-4 ml-12 space-y-1.5 rounded-[6px] border border-rule bg-subtle px-4 py-3 text-[12px] text-muted list-decimal list-inside"
+      >
+        <li>Click <strong class="text-ink">1-Click Setup</strong> (safe read-only) or <strong class="text-ink">Builder Setup</strong> above to copy your ready-made config.</li>
+        <li>Open <strong class="text-ink">MCP Servers</strong> in Claude, Cursor, Windsurf, or Antigravity settings.</li>
+        <li>Paste the snippet and save — your assistant can now work directly with <span class="font-mono text-ink">{{ auth.state.projectName }}</span>.</li>
+      </ol>
     </div>
 
     <!-- Smart First-Boot Launchpad (when 0 user collections exist) -->
@@ -382,52 +652,87 @@ function shortTime(ts: string): string {
         </div>
       </section>
 
-      <!-- Right: Operational Signals (Admin Activity Feed) -->
-      <section
-        v-if="isAdmin"
-        class="overflow-hidden rounded-[8px] border border-line bg-surface lg:col-span-4"
-      >
-        <div class="flex items-center justify-between border-b border-rule px-4 py-3">
-          <div class="flex items-center gap-1.5">
-            <History class="h-3.5 w-3.5 text-muted" />
-            <h2 class="text-[13px] font-semibold text-ink">Recent Activity</h2>
+      <!-- Right: Operational Signals (Failed Flows/Webhooks + Recent Activity) -->
+      <section v-if="isAdmin" class="space-y-4 lg:col-span-4">
+        <!-- Failed Flow / Webhook Alerts (only appears when something needs attention) -->
+        <div
+          v-if="operationalAlerts.length > 0"
+          class="overflow-hidden rounded-[8px] border border-negative-border bg-negative-bg"
+        >
+          <div class="flex items-center gap-1.5 border-b border-negative-border px-3.5 py-2.5">
+            <AlertTriangle class="h-3.5 w-3.5 text-negative-ink" />
+            <h2 class="text-[12.5px] font-semibold text-negative-ink">
+              Needs attention ({{ operationalAlerts.length }})
+            </h2>
           </div>
-          <RouterLink
-            to="/activity"
-            class="text-[12px] text-muted transition-colors hover:text-ink"
-          >
-            View all
-          </RouterLink>
+          <div class="divide-y divide-negative-border/60">
+            <RouterLink
+              v-for="alert in operationalAlerts"
+              :key="alert.id"
+              :to="alert.to"
+              class="flex items-start gap-2.5 px-3.5 py-2.5 transition-opacity hover:opacity-85"
+            >
+              <Workflow
+                v-if="alert.kind === 'flow'"
+                class="mt-0.5 h-3.5 w-3.5 shrink-0 text-negative-ink"
+              />
+              <Webhook v-else class="mt-0.5 h-3.5 w-3.5 shrink-0 text-negative-ink" />
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-[12px] font-medium text-negative-ink">{{ alert.title }}</p>
+                <p class="truncate text-[11px] text-negative-ink/80">{{ alert.detail }}</p>
+              </div>
+              <ArrowRight class="mt-0.5 h-3 w-3 shrink-0 text-negative-ink" />
+            </RouterLink>
+          </div>
         </div>
 
-        <div v-if="loadingActivity" class="px-4 py-8 text-center text-[12px] text-faint">
-          Loading activity...
-        </div>
+        <!-- Recent Activity Feed -->
+        <div class="overflow-hidden rounded-[8px] border border-line bg-surface">
+          <div class="flex items-center justify-between border-b border-rule px-4 py-3">
+            <div class="flex items-center gap-1.5">
+              <History class="h-3.5 w-3.5 text-muted" />
+              <h2 class="text-[13px] font-semibold text-ink">Recent Activity</h2>
+            </div>
+            <RouterLink
+              to="/activity"
+              class="text-[12px] text-muted transition-colors hover:text-ink"
+            >
+              View all
+            </RouterLink>
+          </div>
 
-        <div v-else-if="recentActivity.length === 0" class="px-4 py-8 text-center text-[12px] text-faint">
-          No recent activity yet.
-        </div>
+          <div v-if="loadingActivity" class="px-4 py-8 text-center text-[12px] text-faint">
+            Loading activity...
+          </div>
 
-        <div v-else class="divide-y divide-rule">
           <div
-            v-for="entry in recentActivity"
-            :key="entry.id"
-            class="flex items-start gap-2.5 px-4 py-2.5"
+            v-else-if="recentActivity.length === 0"
+            class="px-4 py-8 text-center text-[12px] text-faint"
           >
-            <span
-              :class="['mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', dotClassForAction(entry.action)]"
-            />
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-[12.5px] text-ink">
-                <span class="font-medium capitalize">{{ entry.action }}</span>
-                <span class="text-muted"> · {{ entry.collection }}</span>
-                <span v-if="entry.item" class="font-mono text-[11px] text-faint">
-                  #{{ entry.item }}
-                </span>
-              </p>
-              <p class="mt-0.5 truncate text-[11px] text-faint">
-                {{ entry.actor_email || "System" }} · {{ shortTime(entry.timestamp) }}
-              </p>
+            No recent activity yet.
+          </div>
+
+          <div v-else class="divide-y divide-rule">
+            <div
+              v-for="entry in recentActivity"
+              :key="entry.id"
+              class="flex items-start gap-2.5 px-4 py-2.5"
+            >
+              <span
+                :class="['mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', dotClassForAction(entry.action)]"
+              />
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-[12.5px] text-ink">
+                  <span class="font-medium capitalize">{{ entry.action }}</span>
+                  <span class="text-muted"> · {{ entry.collection }}</span>
+                  <span v-if="entry.item" class="font-mono text-[11px] text-faint">
+                    #{{ entry.item }}
+                  </span>
+                </p>
+                <p class="mt-0.5 truncate text-[11px] text-faint">
+                  {{ entry.actor_email || "System" }} · {{ shortTime(entry.timestamp) }}
+                </p>
+              </div>
             </div>
           </div>
         </div>
