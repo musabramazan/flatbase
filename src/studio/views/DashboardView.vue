@@ -386,7 +386,7 @@ function shortTime(ts: string): string {
         <span class="inline-flex items-center gap-1.5">
           <span class="h-1.5 w-1.5 rounded-full bg-accent" />
           <span class="font-medium text-ink">MCP</span>
-          <span>21 tools</span>
+          <span>23 tools</span>
         </span>
       </div>
 
@@ -430,7 +430,7 @@ function shortTime(ts: string): string {
               <Sparkles class="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
               <div class="min-w-0">
                 <p class="text-[12px] font-medium text-ink">Mint builder key (*) &amp; copy</p>
-                <p class="text-[11px] text-faint">Full 21-tool schema, RBAC &amp; flow setup</p>
+                <p class="text-[11px] text-faint">Full 23-tool schema, RBAC &amp; flow setup</p>
               </div>
             </button>
 

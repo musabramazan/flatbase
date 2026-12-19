@@ -28,6 +28,7 @@ import { recordRevision } from "../lib/revisions";
 import { getSchema, quoteIdent } from "../lib/schema";
 import { applyAutoTenantFilter } from "../lib/tenants";
 import { assertValidWebhookUrl, dispatchWebhooks } from "../lib/webhooks";
+import { previewMigration, runMigration } from "./migrate";
 import { requireAuth, type AppContext, type AppVariables } from "../middleware/auth";
 
 export const mcpRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -352,6 +353,44 @@ const ALL_TOOLS: McpToolDef[] = [
         status: { type: "string", enum: ["active", "inactive"] },
       },
       required: ["name", "url", "collections", "actions"],
+    },
+  },
+  {
+    name: "preview_migration",
+    description:
+      "Admin builder tool (dry-run): compute a non-destructive schema diff and topological data copy plan against a target Yunus instance URL. Never stores target_api_key.",
+    readOnly: true,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        target_url: { type: "string", description: "Deployed HTTPS URL of target Yunus instance" },
+        target_api_key: { type: "string", description: "Target admin (*) API key (ephemeral, never stored)" },
+        mode: { type: "string", enum: ["schema", "data", "both"] },
+        collections: { type: "array", items: { type: "string" } },
+      },
+      required: ["target_url", "target_api_key"],
+    },
+  },
+  {
+    name: "run_migration",
+    description:
+      "Admin builder tool (guarded): migrate non-destructive schema and/or data to a target Yunus instance. Always run preview_migration first and pass confirm_target_origin matching the exact target origin.",
+    readOnly: false,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        target_url: { type: "string", description: "Deployed HTTPS URL of target Yunus instance" },
+        target_api_key: { type: "string", description: "Target admin (*) API key (ephemeral, never stored)" },
+        confirm_target_origin: {
+          type: "string",
+          description: "Safety guardrail: must exactly match the normalized target origin (e.g. https://prod-yunus.workers.dev)",
+        },
+        mode: { type: "string", enum: ["schema", "data", "both"] },
+        collections: { type: "array", items: { type: "string" } },
+      },
+      required: ["target_url", "target_api_key", "confirm_target_origin"],
     },
   },
 ];
@@ -1217,6 +1256,65 @@ async function executeMcpTool(
       comment: `Created webhook "${name}" via MCP`,
     });
     return { data: { id, name, url, method, status, collections, actions } };
+  }
+
+  if (toolName === "preview_migration") {
+    const targetUrl = String(args.target_url ?? "").trim();
+    const targetApiKey = String(args.target_api_key ?? "").trim();
+    const mode =
+      args.mode === "data" || args.mode === "both" || args.mode === "schema"
+        ? args.mode
+        : "schema";
+    const collections = Array.isArray(args.collections) ? args.collections.map(String) : undefined;
+    if (!targetUrl || targetApiKey.length < 8) {
+      throw new HttpError(400, "FAILED_VALIDATION", "target_url and target_api_key are required.");
+    }
+    const plan = await previewMigration(c.env.DB, {
+      target_url: targetUrl,
+      target_api_key: targetApiKey,
+      mode,
+      collections,
+    });
+    return { data: plan };
+  }
+
+  if (toolName === "run_migration") {
+    const targetUrl = String(args.target_url ?? "").trim();
+    const targetApiKey = String(args.target_api_key ?? "").trim();
+    const confirmOrigin = String(args.confirm_target_origin ?? "").trim().replace(/\/+$/, "");
+    const mode =
+      args.mode === "data" || args.mode === "both" || args.mode === "schema"
+        ? args.mode
+        : "schema";
+    const collections = Array.isArray(args.collections) ? args.collections.map(String) : undefined;
+    if (!targetUrl || targetApiKey.length < 8) {
+      throw new HttpError(400, "FAILED_VALIDATION", "target_url and target_api_key are required.");
+    }
+    let expectedOrigin = "";
+    try {
+      expectedOrigin = new URL(targetUrl).origin;
+    } catch {
+      throw new HttpError(400, "FAILED_VALIDATION", "Invalid target_url.");
+    }
+    if (!confirmOrigin || confirmOrigin !== expectedOrigin) {
+      throw new HttpError(
+        400,
+        "CONFIRMATION_REQUIRED",
+        `Safety guardrail: confirm_target_origin must exactly match "${expectedOrigin}". Run preview_migration first.`
+      );
+    }
+    const result = await runMigration(
+      c.env.DB,
+      user,
+      {
+        target_url: targetUrl,
+        target_api_key: targetApiKey,
+        mode,
+        collections,
+      },
+      "MCP"
+    );
+    return { data: result };
   }
 
   throw new HttpError(400, "UNKNOWN_TOOL", `Unhandled tool "${toolName}".`);

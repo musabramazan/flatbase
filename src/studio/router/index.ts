@@ -82,6 +82,11 @@ export const router = createRouter({
           name: "settings-tokens",
           component: () => import("@/views/SettingsView.vue"),
         },
+        {
+          path: "settings/migrate",
+          name: "settings-migrate",
+          component: () => import("@/views/MigrateView.vue"),
+        },
       ],
     },
     {

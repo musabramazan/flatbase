@@ -18,6 +18,7 @@ import { inviteRoutes } from "./routes/invites";
 import { flowRoutes } from "./routes/flows";
 import { mcpRoutes } from "./routes/mcp";
 import { tenantRoutes } from "./routes/tenants";
+import { migrateRoutes } from "./routes/migrate";
 import { runScheduledFlows } from "./lib/flows";
 import { RealtimeHub } from "./durable-objects/RealtimeHub";
 import { generateOpenApiSpec } from "./lib/openapi";
@@ -176,6 +177,7 @@ app.route("/api/invites", inviteRoutes);
 app.route("/api/flows", flowRoutes);
 app.route("/api/mcp", mcpRoutes);
 app.route("/api/tenants", tenantRoutes);
+app.route("/api/migrate", migrateRoutes);
 app.route("/api/sql", sqlRoutes);
 app.route("/api/items", itemRoutes);
 

@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
 import {
+  ArrowRightLeft,
   Braces,
   Database,
   FileText,
@@ -77,7 +78,7 @@ const activeMode = computed<TopMode>(() => {
   if (route.name === "flows" || route.name === "webhooks" || route.name === "activity") {
     return "automate";
   }
-  if (route.name === "settings") {
+  if (route.name === "settings" || route.name === "settings-migrate") {
     return "settings";
   }
   return "content";
@@ -692,6 +693,19 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
                 <KeyRound class="h-3.5 w-3.5 shrink-0" />
                 <span>Scoped API Keys</span>
               </RouterLink>
+
+              <RouterLink
+                to="/settings/migrate"
+                :class="[
+                  'flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[13px] font-medium transition-colors',
+                  route.name === 'settings-migrate'
+                    ? 'bg-active text-ink'
+                    : 'text-muted hover:bg-raised hover:text-ink',
+                ]"
+              >
+                <ArrowRightLeft class="h-3.5 w-3.5 shrink-0" />
+                <span>Migrate Instance</span>
+              </RouterLink>
             </div>
           </template>
 
@@ -766,6 +780,19 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
               >
                 <KeyRound class="h-3.5 w-3.5 shrink-0" />
                 <span>Scoped API Keys</span>
+              </RouterLink>
+
+              <RouterLink
+                to="/settings/migrate"
+                :class="[
+                  'flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[13px] font-medium transition-colors',
+                  route.name === 'settings-migrate'
+                    ? 'bg-active text-ink'
+                    : 'text-muted hover:bg-raised hover:text-ink',
+                ]"
+              >
+                <ArrowRightLeft class="h-3.5 w-3.5 shrink-0" />
+                <span>Migrate Instance</span>
               </RouterLink>
             </div>
           </template>
