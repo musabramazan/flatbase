@@ -8,6 +8,8 @@ A Cloudflare-native headless CMS, data studio, and backend for D1.
 
 Yunus runs directly on top of Cloudflare Workers, D1, R2, and Durable Objects. Your SQLite tables stay plain SQLite — Yunus introspects the live schema at runtime and gives you a clean Studio, a relational REST API, role-based access control, realtime subscriptions, and a built-in MCP server out of the box.
 
+![Yunus Studio — Overview, Table/Cards/Kanban layouts, and Item Editor](docs/assets/studio-content.gif)
+
 ## Why Yunus
 
 - **Your database stays yours.** Create tables in Studio, write raw SQL, or run Wrangler migrations. Yunus reads `sqlite_master` and `PRAGMA` metadata directly — no proprietary storage format or ORM lock-in.
@@ -24,6 +26,18 @@ Yunus runs directly on top of Cloudflare Workers, D1, R2, and Durable Objects. Y
 | **Storage & Realtime** | R2 media library with signed URLs and large uploads, plus per-collection WebSockets via Durable Objects |
 | **Automations & Ops** | Event/cron/manual Flows, HMAC-signed webhooks, activity audit log, and an Instance Migrator (`/settings/migrate`) |
 | **Native MCP (`/api/mcp`)** | 23 scope-enforced JSON-RPC tools for querying data, running aggregations, generating SDKs, scaffolding schemas, and migrating instances |
+
+### Schema Studio, Visual ERD & SQL Console
+
+Inspect live D1 tables, visualize foreign keys in the interactive ERD, and run SQL queries with a read-only guard.
+
+![Schema Studio, Visual ERD, and SQL Console](docs/assets/schema-erd-sql.gif)
+
+### MCP Connect, API Sandbox, RBAC & Instance Migrator
+
+Mint scoped MCP keys in one click, test relational REST queries live, manage access rules, and migrate schema or data between instances.
+
+![MCP Connect, API Sandbox, Access Control, and Instance Migrator](docs/assets/mcp-sandbox-ops.gif)
 
 ## Quick Start
 
