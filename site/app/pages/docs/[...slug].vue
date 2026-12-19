@@ -56,13 +56,13 @@ const communityLinks = [
   {
     icon: "i-simple-icons-github",
     label: "View on GitHub",
-    to: "https://github.com/mosaabramadan/yunus",
+    to: "https://github.com/musabramazan/yunus",
     target: "_blank",
   },
   {
     icon: "i-lucide-rocket",
     label: "Deploy to Cloudflare",
-    to: "https://deploy.workers.cloudflare.com/?url=https://github.com/mosaabramadan/yunus",
+    to: "https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/yunus",
     target: "_blank",
   },
 ];

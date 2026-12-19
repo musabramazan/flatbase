@@ -66,7 +66,7 @@ const footerColumns: FooterColumn[] = [
       { label: "Built-in MCP Server", to: "/docs/ai-and-mcp/mcp-server" },
       {
         label: "GitHub Repository",
-        to: "https://github.com/mosaabramadan/yunus",
+        to: "https://github.com/musabramazan/yunus",
         target: "_blank",
       },
     ],
@@ -96,7 +96,7 @@ const searchTerm = ref("");
           icon="i-simple-icons-github"
           color="neutral"
           variant="ghost"
-          to="https://github.com/mosaabramadan/yunus"
+          to="https://github.com/musabramazan/yunus"
           target="_blank"
           aria-label="Yunus on GitHub"
         />
@@ -106,7 +106,7 @@ const searchTerm = ref("");
           variant="soft"
           size="sm"
           trailing-icon="i-lucide-arrow-up-right"
-          to="https://deploy.workers.cloudflare.com/?url=https://github.com/mosaabramadan/yunus"
+          to="https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/yunus"
           target="_blank"
           class="hidden md:inline-flex"
         />
@@ -153,7 +153,7 @@ const searchTerm = ref("");
           icon="i-simple-icons-github"
           color="neutral"
           variant="ghost"
-          to="https://github.com/mosaabramadan/yunus"
+          to="https://github.com/musabramazan/yunus"
           target="_blank"
           aria-label="GitHub"
         />

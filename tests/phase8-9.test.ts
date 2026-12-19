@@ -262,4 +262,151 @@ describe("Phase 8 (Flows) & Phase 9 (Native /api/mcp Server)", () => {
     };
     expect(delBody.result.structuredContent.deleted).toBe(true);
   });
+
+  it("supports Builder, Analytics, and Codegen MCP tools with strict admin+* scope enforcement", async () => {
+    const callMcp = (token: string, name: string, args: Record<string, unknown> = {}) =>
+      api("/api/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: Math.floor(Math.random() * 10000),
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+
+    // 1. Read-only key can run aggregate_items, get_typescript_types, and get_typed_sdk
+    const aggRes = await callMcp(readOnlyKey, "aggregate_items", {
+      collection: "tags",
+      metric: "count",
+    });
+    expect(aggRes.status).toBe(200);
+    const aggBody = (await aggRes.json()) as {
+      result: { structuredContent: { collection: string; data: Array<{ count: number }> } };
+    };
+    expect(aggBody.result.structuredContent.collection).toBe("tags");
+
+    const sdkReadRes = await callMcp(readOnlyKey, "get_typed_sdk");
+    expect(sdkReadRes.status).toBe(200);
+    const sdkReadBody = (await sdkReadRes.json()) as {
+      result: { structuredContent: { sdk: string } };
+    };
+    expect(sdkReadBody.result.structuredContent.sdk).toContain("createYunusClient");
+
+    // 2. Read-only key is blocked from admin builder tools
+    const roCreateCol = await callMcp(readOnlyKey, "create_collection", {
+      collection: "blocked_table",
+    });
+    expect(roCreateCol.status).toBe(403);
+
+    // 3. Write-only key is ALSO blocked from admin builder tools (must have '*' scope)
+    const writeKeyRes = await api("/api/keys", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        name: "MCP Write-Only Key",
+        scopes: ["write"],
+      }),
+    });
+    expect(writeKeyRes.status).toBe(201);
+    const writeKey = ((await writeKeyRes.json()) as { data: { token: string } }).data.token;
+
+    const woCreateCol = await callMcp(writeKey, "create_collection", {
+      collection: "blocked_write_table",
+    });
+    expect(woCreateCol.status).toBe(403);
+
+    // 4. Full admin token executes full builder lifecycle end-to-end
+    const createColRes = await callMcp(adminToken, "create_collection", {
+      collection: "mcp_projects",
+      primaryKeyType: "autoincrement",
+      includeStatus: true,
+      includeTimestamps: true,
+      fields: [
+        { field: "name", sqlType: "TEXT", nullable: false },
+        { field: "tenant_id", sqlType: "TEXT", nullable: true },
+      ],
+    });
+    expect(createColRes.status).toBe(200);
+    const createColBody = (await createColRes.json()) as {
+      result: { isError?: boolean; structuredContent: { addedFields: string[] } };
+    };
+    expect(createColBody.result.isError).toBeUndefined();
+    expect(createColBody.result.structuredContent.addedFields).toEqual(["name", "tenant_id"]);
+
+    // Add an extra field
+    const addFieldRes = await callMcp(adminToken, "add_field", {
+      collection: "mcp_projects",
+      field: "budget",
+      sqlType: "INTEGER",
+      defaultValue: "0",
+    });
+    expect(addFieldRes.status).toBe(200);
+
+    // Upsert RBAC permission (blocks _cms_secrets, succeeds on mcp_projects)
+    const badPerm = await callMcp(adminToken, "upsert_permission", {
+      policy_id: "public_policy",
+      collection: "_cms_secrets",
+      action: "read",
+    });
+    const badPermBody = (await badPerm.json()) as { result: { isError?: boolean } };
+    expect(badPermBody.result.isError).toBe(true);
+
+    const okPerm = await callMcp(adminToken, "upsert_permission", {
+      policy_id: "public_policy",
+      collection: "mcp_projects",
+      action: "read",
+      fields: ["id", "name", "status"],
+      permissions: { status: { _eq: "published" } },
+    });
+    expect(okPerm.status).toBe(200);
+
+    // Create tenant & verify list_tenants
+    const tenantRes = await callMcp(adminToken, "create_tenant", {
+      name: "Acme MCP",
+      slug: "acme-mcp",
+    });
+    expect(tenantRes.status).toBe(200);
+
+    const listTenantsRes = await callMcp(adminToken, "list_tenants");
+    const listTenantsBody = (await listTenantsRes.json()) as {
+      result: { structuredContent: { tenants: Array<{ slug: string }> } };
+    };
+    expect(listTenantsBody.result.structuredContent.tenants.some((t) => t.slug === "acme-mcp")).toBe(
+      true
+    );
+
+    // SSRF guard on create_webhook & create_flow
+    const ssrfWebhook = await callMcp(adminToken, "create_webhook", {
+      name: "Bad Hook",
+      url: "http://169.254.169.254/latest/meta-data/",
+      collections: ["mcp_projects"],
+      actions: ["create"],
+    });
+    const ssrfWebhookBody = (await ssrfWebhook.json()) as { result: { isError?: boolean } };
+    expect(ssrfWebhookBody.result.isError).toBe(true);
+
+    const okWebhook = await callMcp(adminToken, "create_webhook", {
+      name: "Project Created Hook",
+      url: "https://hooks.example.com/yunus",
+      collections: ["mcp_projects"],
+      actions: ["create"],
+      secret: "whsec_test_123",
+    });
+    expect(okWebhook.status).toBe(200);
+
+    // Generated SDK now includes mcp_projects
+    const finalSdkRes = await callMcp(adminToken, "get_typed_sdk");
+    const finalSdkBody = (await finalSdkRes.json()) as {
+      result: { structuredContent: { sdk: string } };
+    };
+    expect(finalSdkBody.result.structuredContent.sdk).toContain("mcp_projects");
+  });
 });

@@ -1,7 +1,13 @@
 import { Hono } from "hono";
-import type { FilterRule } from "@shared/types";
+import type { CreateFieldInput, FilterRule, SchemaSnapshot, SupportedSqlType } from "@shared/types";
 import { logActivity } from "../lib/activity";
+import {
+  buildSchemaSnapshot,
+  generateTypedClientSdk,
+  generateTypeScriptTypes,
+} from "../lib/codegen";
 import { assertCollection, HttpError } from "../lib/db";
+import { addField, createCollection } from "../lib/ddl";
 import { dispatchFlows } from "../lib/flows";
 import {
   compileFilter,
@@ -21,7 +27,7 @@ import {
 import { recordRevision } from "../lib/revisions";
 import { getSchema, quoteIdent } from "../lib/schema";
 import { applyAutoTenantFilter } from "../lib/tenants";
-import { dispatchWebhooks } from "../lib/webhooks";
+import { assertValidWebhookUrl, dispatchWebhooks } from "../lib/webhooks";
 import { requireAuth, type AppContext, type AppVariables } from "../middleware/auth";
 
 export const mcpRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -139,6 +145,215 @@ const ALL_TOOLS: McpToolDef[] = [
       },
     },
   },
+  {
+    name: "aggregate_items",
+    description:
+      "Run SQL aggregations (count, sum, avg, min, max) with optional group_by and filter AST.",
+    readOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        collection: { type: "string" },
+        metric: { type: "string", enum: ["count", "sum", "avg", "min", "max"] },
+        field: { type: "string", description: "Column name or '*' for count" },
+        group_by: { type: "string", description: "Optional column name to group by" },
+        filter: { type: "object", description: "Optional JSON filter AST" },
+      },
+      required: ["collection", "metric"],
+    },
+  },
+  {
+    name: "get_typescript_types",
+    description: "Generate TypeScript row interfaces for all readable collections in the D1 schema.",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_typed_sdk",
+    description:
+      "Generate the zero-dependency TypeScript Yunus Client SDK (CRUD, signed R2 URLs, Realtime subscribe) ready to write into a frontend repo.",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "create_collection",
+    description:
+      "Admin builder tool: create a new D1 table/collection with optional initial fields, status column, timestamps, and foreign keys.",
+    readOnly: false,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        collection: { type: "string", description: "Lowercase snake_case table name" },
+        primaryKeyType: { type: "string", enum: ["autoincrement", "uuid"] },
+        includeStatus: { type: "boolean" },
+        includeTimestamps: { type: "boolean" },
+        note: { type: "string" },
+        fields: {
+          type: "array",
+          description: "Optional additional columns to add right after table creation",
+          items: {
+            type: "object",
+            properties: {
+              field: { type: "string" },
+              sqlType: { type: "string", enum: ["TEXT", "INTEGER", "REAL", "BOOLEAN"] },
+              nullable: { type: "boolean" },
+              defaultValue: { type: "string" },
+              isUnique: { type: "boolean" },
+              note: { type: "string" },
+              choices: { type: "array", items: { type: "string" } },
+              foreignKey: {
+                type: "object",
+                properties: {
+                  table: { type: "string" },
+                  column: { type: "string" },
+                  onDelete: { type: "string", enum: ["CASCADE", "SET NULL", "RESTRICT", "NO ACTION"] },
+                },
+                required: ["table"],
+              },
+            },
+            required: ["field", "sqlType"],
+          },
+        },
+      },
+      required: ["collection"],
+    },
+  },
+  {
+    name: "add_field",
+    description:
+      "Admin builder tool: add a new column (including optional foreign key or choices) to an existing user collection.",
+    readOnly: false,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        collection: { type: "string" },
+        field: { type: "string" },
+        sqlType: { type: "string", enum: ["TEXT", "INTEGER", "REAL", "BOOLEAN"] },
+        nullable: { type: "boolean" },
+        defaultValue: { type: "string" },
+        isUnique: { type: "boolean" },
+        note: { type: "string" },
+        choices: { type: "array", items: { type: "string" } },
+        foreignKey: {
+          type: "object",
+          properties: {
+            table: { type: "string" },
+            column: { type: "string" },
+            onDelete: { type: "string", enum: ["CASCADE", "SET NULL", "RESTRICT", "NO ACTION"] },
+          },
+          required: ["table"],
+        },
+      },
+      required: ["collection", "field", "sqlType"],
+    },
+  },
+  {
+    name: "export_schema_snapshot",
+    description: "Admin builder tool: export a portable JSON schema snapshot of all user collections.",
+    readOnly: true,
+    adminOnly: true,
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "list_roles_and_policies",
+    description: "Admin builder tool: list all RBAC roles, policies, and collection permissions.",
+    readOnly: true,
+    adminOnly: true,
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "upsert_permission",
+    description:
+      "Admin builder tool: create or update an RBAC permission rule (field allowlist, row-level filter AST, validation, presets) for a policy, collection, and action.",
+    readOnly: false,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        policy_id: { type: "string" },
+        collection: { type: "string" },
+        action: { type: "string", enum: ["create", "read", "update", "delete"] },
+        fields: {
+          description: "'*' or array of allowed column names",
+          oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+        },
+        permissions: { type: "object", description: "Row-level filter AST (supports $CURRENT_USER, $CURRENT_TENANT)" },
+        validation: { type: "object" },
+        presets: { type: "object" },
+      },
+      required: ["policy_id", "collection", "action"],
+    },
+  },
+  {
+    name: "list_tenants",
+    description: "Admin builder tool: list all configured multi-tenant workspaces in _cms_tenants.",
+    readOnly: true,
+    adminOnly: true,
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "create_tenant",
+    description: "Admin builder tool: create a new tenant workspace in _cms_tenants.",
+    readOnly: false,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        slug: { type: "string", description: "Lowercase slug (a-z, 0-9, -)" },
+        status: { type: "string", enum: ["active", "suspended"] },
+      },
+      required: ["name", "slug"],
+    },
+  },
+  {
+    name: "list_flows",
+    description: "Admin builder tool: list all configured automation Flows in _cms_flows.",
+    readOnly: true,
+    adminOnly: true,
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "create_flow",
+    description:
+      "Admin builder tool: create an event, schedule, or manual Flow automation (SSRF-checked for http_request steps).",
+    readOnly: false,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        description: { type: "string" },
+        status: { type: "string", enum: ["active", "inactive"] },
+        trigger_type: { type: "string", enum: ["event", "schedule", "manual"] },
+        trigger_config: { type: "object" },
+        operations: { type: "array", items: { type: "object" } },
+      },
+      required: ["name", "trigger_type", "operations"],
+    },
+  },
+  {
+    name: "create_webhook",
+    description:
+      "Admin builder tool: create an HMAC-SHA256 signed webhook (SSRF-checked URL) for collection events.",
+    readOnly: false,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        url: { type: "string" },
+        method: { type: "string", enum: ["POST", "PUT", "PATCH"] },
+        collections: { type: "array", items: { type: "string" } },
+        actions: { type: "array", items: { type: "string", enum: ["create", "update", "delete"] } },
+        secret: { type: "string" },
+        status: { type: "string", enum: ["active", "inactive"] },
+      },
+      required: ["name", "url", "collections", "actions"],
+    },
+  },
 ];
 
 function canWriteWithScopes(scopes: string[] | null): boolean {
@@ -146,10 +361,16 @@ function canWriteWithScopes(scopes: string[] | null): boolean {
   return scopes.includes("*") || scopes.includes("write");
 }
 
+function canAdminWithScopes(scopes: string[] | null): boolean {
+  if (!scopes) return true;
+  return scopes.includes("*");
+}
+
 function visibleToolsForCaller(isAdmin: boolean, scopes: string[] | null) {
   const allowWrite = canWriteWithScopes(scopes);
+  const allowAdmin = isAdmin && canAdminWithScopes(scopes);
   return ALL_TOOLS.filter((t) => {
-    if (t.adminOnly && !isAdmin) return false;
+    if (t.adminOnly && !allowAdmin) return false;
     if (!t.readOnly && !allowWrite) return false;
     return true;
   }).map(({ name, description, inputSchema }) => ({
@@ -239,8 +460,15 @@ mcpRoutes.post("/", async (c) => {
     if (!def) {
       return c.json(jsonRpcError(id, -32602, `Unknown tool "${toolName}".`), 400);
     }
-    if (def.adminOnly && !user.admin_access) {
-      return c.json(jsonRpcError(id, -32003, "Administrator access is required for this tool."), 403);
+    if (def.adminOnly && (!user.admin_access || !canAdminWithScopes(scopes))) {
+      return c.json(
+        jsonRpcError(
+          id,
+          -32003,
+          "Administrator access with full (*) scope is required for this builder tool."
+        ),
+        403
+      );
     }
     if (!def.readOnly && !canWriteWithScopes(scopes)) {
       return c.json(
@@ -579,6 +807,416 @@ async function executeMcpTool(
         url: `/api/assets/${f.id}`,
       })),
     };
+  }
+
+  if (toolName === "aggregate_items") {
+    const name = String(args.collection ?? "");
+    const metric = String(args.metric ?? "").toLowerCase();
+    const allowedMetrics = new Set(["count", "sum", "avg", "min", "max"]);
+    if (!allowedMetrics.has(metric)) {
+      throw new HttpError(400, "INVALID_QUERY", "metric must be one of count, sum, avg, min, max.");
+    }
+    const schema = await getSchema(c.env.DB);
+    const col = assertCollection(schema, name);
+    const perm = await assertPermission(c.env.DB, user, col.collection, "read");
+    const allowedFields = perm.fields === "*" ? null : new Set(perm.fields);
+    const validCols = new Set(col.fields.map((f) => f.name));
+
+    const rawField = typeof args.field === "string" && args.field.trim() ? args.field.trim() : "*";
+    if (rawField !== "*") {
+      if (!validCols.has(rawField) || (allowedFields && !allowedFields.has(rawField))) {
+        throw new HttpError(400, "INVALID_FIELD", `Field "${rawField}" is not readable on "${col.collection}".`);
+      }
+    } else if (metric !== "count") {
+      throw new HttpError(400, "INVALID_QUERY", `Metric "${metric}" requires a specific column name in 'field'.`);
+    }
+
+    const groupBy = typeof args.group_by === "string" && args.group_by.trim() ? args.group_by.trim() : null;
+    if (groupBy && (!validCols.has(groupBy) || (allowedFields && !allowedFields.has(groupBy)))) {
+      throw new HttpError(400, "INVALID_FIELD", `Group-by field "${groupBy}" is not readable on "${col.collection}".`);
+    }
+
+    const clauses: string[] = [];
+    const bindings: unknown[] = [];
+    const effectiveFilter = applyAutoTenantFilter(col, user, perm.filter);
+    const policyWhere = compileFilter(schema, col, effectiveFilter, ctx, "t0");
+    if (policyWhere.sql) {
+      clauses.push(`(${policyWhere.sql})`);
+      bindings.push(...policyWhere.bindings);
+    }
+    if (args.filter && typeof args.filter === "object" && !Array.isArray(args.filter)) {
+      const userWhere = await compileUserFilterWithRbac(
+        c.env.DB,
+        schema,
+        col,
+        args.filter as FilterRule,
+        perm.fields,
+        ctx,
+        "t0"
+      );
+      if (userWhere.sql) {
+        clauses.push(`(${userWhere.sql})`);
+        bindings.push(...userWhere.bindings);
+      }
+    }
+
+    const aggTarget = rawField === "*" ? "*" : `${quoteIdent("t0")}.${quoteIdent(rawField)}`;
+    const aggExpr = `${metric.toUpperCase()}(${aggTarget}) AS ${quoteIdent(metric)}`;
+    const selectParts = groupBy
+      ? [`${quoteIdent("t0")}.${quoteIdent(groupBy)} AS ${quoteIdent(groupBy)}`, aggExpr]
+      : [aggExpr];
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const groupSql = groupBy ? `GROUP BY ${quoteIdent("t0")}.${quoteIdent(groupBy)}` : "";
+
+    const rowsRes = await c.env.DB.prepare(
+      `SELECT ${selectParts.join(", ")} FROM ${quoteIdent(col.collection)} AS "t0" ${whereSql} ${groupSql}`
+    )
+      .bind(...bindings)
+      .all<Record<string, unknown>>();
+
+    return { collection: col.collection, metric, data: rowsRes.results ?? [] };
+  }
+
+  if (toolName === "get_typescript_types" || toolName === "get_typed_sdk") {
+    const schema = await getSchema(c.env.DB);
+    let targetSchema: SchemaSnapshot = schema;
+
+    if (!user.admin_access) {
+      const readable = await getReadableCollections(c.env.DB, user);
+      const filteredCollections: SchemaSnapshot["collections"] = {};
+      for (const [colName, col] of Object.entries(schema.collections)) {
+        if (col.isSystem) continue;
+        if (readable !== "*" && !readable.has(colName)) continue;
+        const perm = await getEffectivePermission(c.env.DB, user, colName, "read");
+        if (!perm.allowed) continue;
+        const allowedSet = perm.fields === "*" ? null : new Set(perm.fields);
+        filteredCollections[colName] = {
+          ...col,
+          fields: allowedSet ? col.fields.filter((f) => allowedSet.has(f.name)) : col.fields,
+        };
+      }
+      const visibleNames = new Set(Object.keys(filteredCollections));
+      targetSchema = {
+        ...schema,
+        collections: filteredCollections,
+        relations: schema.relations.filter(
+          (r) => visibleNames.has(r.manyCollection) && visibleNames.has(r.oneCollection)
+        ),
+      };
+    }
+
+    if (toolName === "get_typescript_types") {
+      return { types: generateTypeScriptTypes(targetSchema) };
+    }
+    return { sdk: generateTypedClientSdk(targetSchema) };
+  }
+
+  if (toolName === "create_collection") {
+    const collectionName = String(args.collection ?? "").trim();
+    const primaryKeyType = args.primaryKeyType === "uuid" ? "uuid" : "autoincrement";
+    const includeStatus = Boolean(args.includeStatus);
+    const includeTimestamps = args.includeTimestamps !== false;
+    const note = typeof args.note === "string" ? args.note : undefined;
+
+    let schema = await getSchema(c.env.DB);
+    const created = await createCollection(c.env.DB, schema, {
+      collection: collectionName,
+      primaryKeyType,
+      includeStatus,
+      includeTimestamps,
+      note,
+    });
+
+    const addedFields: string[] = [];
+    const extraFields = Array.isArray(args.fields) ? (args.fields as Array<Record<string, unknown>>) : [];
+    for (const raw of extraFields) {
+      schema = await getSchema(c.env.DB);
+      const fieldInput: CreateFieldInput = {
+        field: String(raw.field ?? ""),
+        sqlType: String(raw.sqlType ?? "TEXT") as SupportedSqlType,
+        nullable: typeof raw.nullable === "boolean" ? raw.nullable : true,
+        defaultValue: typeof raw.defaultValue === "string" ? raw.defaultValue : undefined,
+        isUnique: Boolean(raw.isUnique),
+        note: typeof raw.note === "string" ? raw.note : undefined,
+        choices: Array.isArray(raw.choices) ? raw.choices.map(String) : undefined,
+        foreignKey:
+          raw.foreignKey && typeof raw.foreignKey === "object"
+            ? {
+                table: String((raw.foreignKey as Record<string, unknown>).table ?? ""),
+                column:
+                  typeof (raw.foreignKey as Record<string, unknown>).column === "string"
+                    ? String((raw.foreignKey as Record<string, unknown>).column)
+                    : undefined,
+                onDelete:
+                  typeof (raw.foreignKey as Record<string, unknown>).onDelete === "string"
+                    ? (String((raw.foreignKey as Record<string, unknown>).onDelete) as
+                        | "CASCADE"
+                        | "SET NULL"
+                        | "RESTRICT"
+                        | "NO ACTION")
+                    : undefined,
+              }
+            : undefined,
+      };
+      const added = await addField(c.env.DB, schema, created.collection.collection, fieldInput);
+      addedFields.push(added.field.name);
+    }
+
+    const finalSchema = await getSchema(c.env.DB);
+    await logActivity(c.env.DB, {
+      action: "create",
+      collection: "_cms_collections",
+      item: created.collection.collection,
+      user,
+      comment: "Created collection via MCP",
+      payload: { primaryKeyType, addedFields },
+    });
+
+    return {
+      collection: finalSchema.collections[created.collection.collection] ?? created.collection,
+      addedFields,
+    };
+  }
+
+  if (toolName === "add_field") {
+    const collectionName = String(args.collection ?? "").trim();
+    const schema = await getSchema(c.env.DB);
+    const fieldInput: CreateFieldInput = {
+      field: String(args.field ?? ""),
+      sqlType: String(args.sqlType ?? "TEXT") as SupportedSqlType,
+      nullable: typeof args.nullable === "boolean" ? args.nullable : true,
+      defaultValue: typeof args.defaultValue === "string" ? args.defaultValue : undefined,
+      isUnique: Boolean(args.isUnique),
+      note: typeof args.note === "string" ? args.note : undefined,
+      choices: Array.isArray(args.choices) ? args.choices.map(String) : undefined,
+      foreignKey:
+        args.foreignKey && typeof args.foreignKey === "object"
+          ? {
+              table: String((args.foreignKey as Record<string, unknown>).table ?? ""),
+              column:
+                typeof (args.foreignKey as Record<string, unknown>).column === "string"
+                  ? String((args.foreignKey as Record<string, unknown>).column)
+                  : undefined,
+              onDelete:
+                typeof (args.foreignKey as Record<string, unknown>).onDelete === "string"
+                  ? (String((args.foreignKey as Record<string, unknown>).onDelete) as
+                      | "CASCADE"
+                      | "SET NULL"
+                      | "RESTRICT"
+                      | "NO ACTION")
+                  : undefined,
+            }
+          : undefined,
+    };
+    const result = await addField(c.env.DB, schema, collectionName, fieldInput);
+    await logActivity(c.env.DB, {
+      action: "create",
+      collection: "_cms_fields",
+      item: `${collectionName}.${result.field.name}`,
+      user,
+      comment: "Added field via MCP",
+    });
+    return { collection: collectionName, field: result.field };
+  }
+
+  if (toolName === "export_schema_snapshot") {
+    const schema = await getSchema(c.env.DB);
+    return { snapshot: buildSchemaSnapshot(schema) };
+  }
+
+  if (toolName === "list_roles_and_policies") {
+    const [roles, policies, permissions] = await Promise.all([
+      c.env.DB.prepare("SELECT id, name, description, admin_access FROM _cms_roles ORDER BY name").all(),
+      c.env.DB.prepare("SELECT id, name, description, admin_access FROM _cms_policies ORDER BY name").all(),
+      c.env.DB.prepare(
+        "SELECT id, policy_id, collection, action, fields, permissions, validation, presets FROM _cms_permissions ORDER BY policy_id, collection, action"
+      ).all(),
+    ]);
+    return {
+      roles: roles.results ?? [],
+      policies: policies.results ?? [],
+      permissions: permissions.results ?? [],
+    };
+  }
+
+  if (toolName === "upsert_permission") {
+    const policyId = String(args.policy_id ?? "").trim();
+    const collection = String(args.collection ?? "").trim();
+    const action = String(args.action ?? "").trim();
+    if (!policyId || !collection) {
+      throw new HttpError(400, "FAILED_VALIDATION", "policy_id and collection are required.");
+    }
+    if (!["create", "read", "update", "delete"].includes(action)) {
+      throw new HttpError(400, "FAILED_VALIDATION", "action must be create, read, update, or delete.");
+    }
+    if (collection === "_cms_secrets" || collection === "_cms_sessions") {
+      throw new HttpError(403, "FORBIDDEN", `Cannot grant permissions on protected table "${collection}".`);
+    }
+    const policy = await c.env.DB.prepare("SELECT id FROM _cms_policies WHERE id = ?")
+      .bind(policyId)
+      .first<{ id: string }>();
+    if (!policy) {
+      throw new HttpError(404, "POLICY_NOT_FOUND", `Policy "${policyId}" not found.`);
+    }
+
+    const fieldsVal =
+      args.fields === undefined || args.fields === "*"
+        ? "*"
+        : Array.isArray(args.fields)
+          ? JSON.stringify(args.fields.map(String))
+          : String(args.fields);
+    const permJson = args.permissions ? JSON.stringify(args.permissions) : null;
+    const valJson = args.validation ? JSON.stringify(args.validation) : null;
+    const presetJson = args.presets ? JSON.stringify(args.presets) : null;
+
+    const existing = await c.env.DB.prepare(
+      "SELECT id FROM _cms_permissions WHERE policy_id = ? AND collection = ? AND action = ?"
+    )
+      .bind(policyId, collection, action)
+      .first<{ id: string }>();
+
+    const permId = existing?.id ?? crypto.randomUUID();
+    if (existing) {
+      await c.env.DB.prepare(
+        `UPDATE _cms_permissions
+         SET fields = ?, permissions = ?, validation = ?, presets = ?
+         WHERE id = ?`
+      )
+        .bind(fieldsVal, permJson, valJson, presetJson, permId)
+        .run();
+    } else {
+      await c.env.DB.prepare(
+        `INSERT INTO _cms_permissions (id, policy_id, collection, action, fields, permissions, validation, presets)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(permId, policyId, collection, action, fieldsVal, permJson, valJson, presetJson)
+        .run();
+    }
+
+    await logActivity(c.env.DB, {
+      action: existing ? "update" : "create",
+      collection: "_cms_permissions",
+      item: permId,
+      user,
+      comment: `Upserted permission ${policyId} -> ${collection}.${action} via MCP`,
+    });
+
+    return {
+      id: permId,
+      policy_id: policyId,
+      collection,
+      action,
+      fields: fieldsVal,
+      permissions: args.permissions ?? null,
+    };
+  }
+
+  if (toolName === "list_tenants") {
+    const res = await c.env.DB.prepare(
+      "SELECT id, name, slug, status, created_at FROM _cms_tenants ORDER BY created_at DESC"
+    ).all();
+    return { tenants: res.results ?? [] };
+  }
+
+  if (toolName === "create_tenant") {
+    const name = String(args.name ?? "").trim();
+    const slug = String(args.slug ?? "").trim().toLowerCase();
+    const status = args.status === "suspended" ? "suspended" : "active";
+    if (!name || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) {
+      throw new HttpError(
+        400,
+        "FAILED_VALIDATION",
+        "name is required and slug must be lowercase alphanumeric with hyphens."
+      );
+    }
+    const id = crypto.randomUUID();
+    await c.env.DB.prepare(
+      "INSERT INTO _cms_tenants (id, name, slug, status) VALUES (?, ?, ?, ?)"
+    )
+      .bind(id, name, slug, status)
+      .run();
+    await logActivity(c.env.DB, {
+      action: "create",
+      collection: "_cms_tenants",
+      item: id,
+      user,
+      comment: `Created tenant "${slug}" via MCP`,
+    });
+    return { data: { id, name, slug, status } };
+  }
+
+  if (toolName === "list_flows") {
+    const res = await c.env.DB.prepare(
+      "SELECT id, name, description, status, trigger_type, trigger_config, operations, created_at FROM _cms_flows ORDER BY created_at DESC"
+    ).all();
+    return { flows: res.results ?? [] };
+  }
+
+  if (toolName === "create_flow") {
+    const name = String(args.name ?? "").trim();
+    const description = typeof args.description === "string" ? args.description : null;
+    const status = args.status === "inactive" ? "inactive" : "active";
+    const triggerType = String(args.trigger_type ?? "");
+    if (!name || !["event", "schedule", "manual"].includes(triggerType)) {
+      throw new HttpError(400, "FAILED_VALIDATION", "name and valid trigger_type (event|schedule|manual) are required.");
+    }
+    const operations = Array.isArray(args.operations) ? (args.operations as Array<Record<string, unknown>>) : [];
+    for (const op of operations) {
+      if (op.type === "http_request") {
+        const cfg = (op.config ?? op) as Record<string, unknown>;
+        const url = String(cfg.url ?? "");
+        assertValidWebhookUrl(url);
+      }
+    }
+    const id = crypto.randomUUID();
+    const triggerConfig = JSON.stringify(args.trigger_config ?? {});
+    const opsJson = JSON.stringify(operations);
+    await c.env.DB.prepare(
+      `INSERT INTO _cms_flows (id, name, description, status, trigger_type, trigger_config, operations)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(id, name, description, status, triggerType, triggerConfig, opsJson)
+      .run();
+    await logActivity(c.env.DB, {
+      action: "create",
+      collection: "_cms_flows",
+      item: id,
+      user,
+      comment: `Created flow "${name}" via MCP`,
+    });
+    return { data: { id, name, status, trigger_type: triggerType } };
+  }
+
+  if (toolName === "create_webhook") {
+    const name = String(args.name ?? "").trim();
+    const url = String(args.url ?? "").trim();
+    const method = ["POST", "PUT", "PATCH"].includes(String(args.method ?? "POST"))
+      ? String(args.method ?? "POST")
+      : "POST";
+    const status = args.status === "inactive" ? "inactive" : "active";
+    const collections = Array.isArray(args.collections) ? args.collections.map(String) : [];
+    const actions = Array.isArray(args.actions) ? args.actions.map(String) : [];
+    const secret = typeof args.secret === "string" && args.secret.trim() ? args.secret.trim() : null;
+    if (!name || collections.length === 0 || actions.length === 0) {
+      throw new HttpError(400, "FAILED_VALIDATION", "name, collections, and actions are required.");
+    }
+    assertValidWebhookUrl(url);
+
+    const id = crypto.randomUUID();
+    await c.env.DB.prepare(
+      `INSERT INTO _cms_webhooks (id, name, url, method, status, collections, actions, secret)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(id, name, url, method, status, JSON.stringify(collections), JSON.stringify(actions), secret)
+      .run();
+    await logActivity(c.env.DB, {
+      action: "create",
+      collection: "_cms_webhooks",
+      item: id,
+      user,
+      comment: `Created webhook "${name}" via MCP`,
+    });
+    return { data: { id, name, url, method, status, collections, actions } };
   }
 
   throw new HttpError(400, "UNKNOWN_TOOL", `Unhandled tool "${toolName}".`);

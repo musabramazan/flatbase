@@ -2,7 +2,7 @@
 
 A Cloudflare-native headless CMS, Data Studio & Multi-Tenant BaaS running on **Cloudflare Workers + D1 + R2 + Durable Objects + Workers Static Assets**, built with **Hono** and **Vue 3 + Vite + Tailwind CSS + Reka UI**.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mosaabramadan/yunus)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/yunus)
 
 ## Features
 
@@ -12,7 +12,7 @@ A Cloudflare-native headless CMS, Data Studio & Multi-Tenant BaaS running on **C
 - **Opt-In Multi-Tenancy**: Works out of the box as a single-tenant CMS when no tenants exist, and scales to multi-tenant BaaS with `_cms_tenants`, automatic `$CURRENT_TENANT` isolation, anti-spoofing write enforcement, instant tenant suspension (`403 TENANT_SUSPENDED`), and tenant-scoped Realtime rooms.
 - **Realtime Subscriptions (Durable Objects)**: Per-collection (and per-tenant) WebSocket Hibernation hub (`/api/realtime/:collection`) with short-lived tickets, live auto-updating Studio views, and `client.subscribe()` support in the generated SDK.
 - **Flows & Automations (`/flows`)**: Visual automation pipelines triggered by collection events, Cron schedules, or manual runs, with SSRF-checked `http_request`, `create_item`, `update_item`, and `log` operations plus run logs.
-- **Built-in MCP Server (`/api/mcp`)**: Native Streamable HTTP Model Context Protocol (JSON-RPC 2.0) endpoint exposing 8 RBAC- and scope-enforced tools so AI agents (Claude, Cursor, Windsurf, Antigravity) can inspect schemas and query/manage records safely.
+- **Built-in MCP Server (`/api/mcp`)**: Native Streamable HTTP Model Context Protocol (JSON-RPC 2.0) endpoint exposing 21 RBAC- and scope-enforced tools across Data, Analytics, Typed SDK Codegen, and guarded Admin Builder tiers so AI agents (Claude, Cursor, Windsurf, Antigravity) can scaffold tables, configure RBAC/tenants/flows, pull the Typed SDK, and query records safely.
 - **Editorial Studio**: Linear-inspired Table, Cards, Kanban, and Calendar layouts; AST-rendered Markdown editor with live preview and inline R2 image inserts; saved filter bookmarks; 5 curated themes; and bulk CSV/JSON import & export.
 - **Live Schema Studio & Codegen**: Create/drop tables, safely add/rename/rebuild/drop columns, visual SVG ERD, **SQL Console** (`/sql`), **API Sandbox** (`/sandbox`), portable JSON snapshot diff/apply, TypeScript types (`/api/schema/types.ts`), zero-dependency **Typed Client SDK** (`/api/schema/sdk.ts`), and live **OpenAPI 3.1** (`/api/openapi.json`).
 - **Cloudflare R2 Media Library (`/files`)**: Public and private assets with signed expiring URLs (`POST /api/files/:id/sign`), direct streamed uploads for >25 MB files (`presign` → `upload` → `complete`), folders, metadata/tags, inline R2 asset pickers, and cached `/api/assets/:id` delivery.
