@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { YUNUS_VERSION } from "@shared/version";
 import { HttpError } from "./lib/db";
 import { attachAuth, type AppVariables } from "./middleware/auth";
 import { authRoutes } from "./routes/auth";
@@ -129,6 +130,7 @@ app.get("/api/health", async (c) => {
   return c.json({
     status: "ok",
     service: "yunus",
+    version: YUNUS_VERSION,
     db: "connected",
     storage: Boolean(c.env.STORAGE),
     realtime: Boolean(c.env.REALTIME_HUB),

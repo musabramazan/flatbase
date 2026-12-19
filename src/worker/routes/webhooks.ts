@@ -23,7 +23,7 @@ async function hasWebhookTenantColumn(db: D1Database): Promise<boolean> {
     .all<{ name: string }>()
     .catch(() => null);
   const enabled = (rows?.results ?? []).some((r) => r.name === "tenant_id");
-  webhookTenantColCache.set(db, enabled);
+  if (enabled) webhookTenantColCache.set(db, true);
   return enabled;
 }
 

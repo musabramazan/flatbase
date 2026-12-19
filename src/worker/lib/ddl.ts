@@ -289,7 +289,9 @@ async function checkBaasSchemaCols(db: D1Database) {
       cCols.has("require_turnstile") &&
       cCols.has("public_cache_ttl"),
   };
-  baasSchemaColsCache.set(db, result);
+  if (result.fieldsValidation && result.collectionsBaas) {
+    baasSchemaColsCache.set(db, result);
+  }
   return result;
 }
 

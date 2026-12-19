@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Check, Copy, ExternalLink, KeyRound, Lock, Monitor, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-vue-next";
 import type { ApiKeyType, CmsEnvSecret, CmsSettings, CmsTenant, StudioThemePreference } from "@shared/types";
+import { YUNUS_VERSION } from "@shared/version";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 import { useSchemaStore } from "@/stores/schema";
@@ -31,6 +32,53 @@ const defaultThemeError = ref<string | null>(null);
 const savingSettings = ref(false);
 const settingsSaved = ref(false);
 const settingsError = ref<string | null>(null);
+
+interface SystemStatusResponse {
+  version: string;
+  applied: string[];
+  pending: Array<{ name: string; description: string }>;
+  upToDate: boolean;
+}
+
+const systemStatus = ref<SystemStatusResponse | null>(null);
+const applyingSystemUpdate = ref(false);
+const systemUpdateMessage = ref<string | null>(null);
+const systemUpdateError = ref<string | null>(null);
+
+async function fetchSystemStatus() {
+  if (!isAdmin.value) return;
+  try {
+    const res = await apiFetch<{ data: SystemStatusResponse }>("/api/settings/system");
+    systemStatus.value = res.data;
+  } catch {
+    systemStatus.value = null;
+  }
+}
+
+async function applySystemUpdate() {
+  if (!isAdmin.value || applyingSystemUpdate.value) return;
+  applyingSystemUpdate.value = true;
+  systemUpdateError.value = null;
+  systemUpdateMessage.value = null;
+  try {
+    const res = await apiFetch<{
+      data: { appliedNow: string[]; status: SystemStatusResponse };
+    }>("/api/settings/system/migrate", { method: "POST" });
+    systemStatus.value = res.data.status;
+    systemUpdateMessage.value =
+      res.data.appliedNow.length > 0
+        ? `Applied ${res.data.appliedNow.join(", ")}.`
+        : "System schema is already up to date.";
+    await schemaStore.fetchSchema(true);
+  } catch (err) {
+    systemUpdateError.value =
+      err instanceof ApiError || err instanceof Error
+        ? err.message
+        : "Failed to apply system migrations.";
+  } finally {
+    applyingSystemUpdate.value = false;
+  }
+}
 
 watch(
   () => themeStore.workspaceDefault.value,
@@ -311,6 +359,8 @@ watch(
       void fetchApiKeys();
       void fetchTenants();
       void fetchEnvSecrets();
+    } else {
+      void fetchSystemStatus();
     }
   },
   { immediate: true }
@@ -701,6 +751,43 @@ async function copyText(text: string, target: "token" | "curl") {
         </div>
 
         <div class="divide-y divide-rule text-[13px]">
+          <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+            <div>
+              <p class="font-medium text-ink">Yunus Version &amp; System Schema</p>
+              <p class="text-xs text-faint">
+                {{
+                  systemStatus && !systemStatus.upToDate
+                    ? `${systemStatus.pending.length} pending database migration(s) ready to apply`
+                    : "Worker runtime and D1 system tables are in sync"
+                }}
+              </p>
+              <p v-if="systemUpdateMessage" class="mt-1 text-xs text-positive-ink">
+                {{ systemUpdateMessage }}
+              </p>
+              <p v-if="systemUpdateError" class="mt-1 text-xs text-negative-ink">
+                {{ systemUpdateError }}
+              </p>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="font-mono text-xs text-muted">v{{ systemStatus?.version ?? YUNUS_VERSION }}</span>
+              <Badge
+                v-if="systemStatus"
+                :variant="systemStatus.upToDate ? 'positive' : 'warning'"
+                class="text-[11px]"
+              >
+                {{ systemStatus.upToDate ? "Up to date" : `${systemStatus.pending.length} pending` }}
+              </Badge>
+              <Button
+                v-if="isAdmin && systemStatus && !systemStatus.upToDate"
+                size="sm"
+                :disabled="applyingSystemUpdate"
+                @click="applySystemUpdate"
+              >
+                {{ applyingSystemUpdate ? "Applying..." : "Apply System Update" }}
+              </Button>
+            </div>
+          </div>
+
           <div class="flex items-center justify-between px-5 py-3">
             <div>
               <p class="font-medium text-ink">Schema Version</p>

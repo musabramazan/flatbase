@@ -1,7 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { CmsSettings } from "@shared/types";
+import { logActivity } from "../lib/activity";
 import { HttpError } from "../lib/db";
+import {
+  applyPendingSystemMigrations,
+  getSystemMigrationStatus,
+} from "../lib/system-migrations";
 import { type AppVariables, requireAdmin, requireAuth } from "../middleware/auth";
 
 export const settingsRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -68,4 +73,23 @@ settingsRoutes.patch("/", requireAuth, requireAdmin, async (c) => {
   ).first<CmsSettings>();
 
   return c.json({ data: updated });
+});
+
+settingsRoutes.get("/system", requireAuth, requireAdmin, async (c) => {
+  const status = await getSystemMigrationStatus(c.env.DB);
+  return c.json({ data: status });
+});
+
+settingsRoutes.post("/system/migrate", requireAuth, requireAdmin, async (c) => {
+  const result = await applyPendingSystemMigrations(c.env.DB);
+  if (result.appliedNow.length > 0) {
+    await logActivity(c.env.DB, {
+      action: "ddl",
+      collection: "d1_migrations",
+      user: c.get("user"),
+      comment: `Applied system migrations: ${result.appliedNow.join(", ")}`,
+      payload: { applied: result.appliedNow },
+    });
+  }
+  return c.json({ data: result });
 });

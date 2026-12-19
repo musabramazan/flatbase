@@ -82,6 +82,28 @@ const mcpCardDismissed = ref(false);
 const mcpGuideOpen = ref(false);
 const mcpJustConfigured = ref(false);
 
+const pendingMigrations = ref<Array<{ name: string; description: string }>>([]);
+const applyingMigrations = ref(false);
+const migrationError = ref<string | null>(null);
+
+async function applyPendingSystemUpdate() {
+  if (applyingMigrations.value) return;
+  applyingMigrations.value = true;
+  migrationError.value = null;
+  try {
+    const res = await apiFetch<{
+      data: { status: { pending: Array<{ name: string; description: string }> } };
+    }>("/api/settings/system/migrate", { method: "POST" });
+    pendingMigrations.value = res.data.status.pending;
+    await schemaStore.fetchSchema(true);
+  } catch (err) {
+    migrationError.value =
+      err instanceof Error ? err.message : "Failed to apply system migrations.";
+  } finally {
+    applyingMigrations.value = false;
+  }
+}
+
 const MCP_DISMISS_KEY = "yunus:mcp-callout-dismissed";
 
 const showMcpCallout = computed(
@@ -119,12 +141,19 @@ async function loadOperationalSignals() {
   if (!isAdmin.value) return;
   loadingActivity.value = true;
   try {
-    const [actRes, flowsRes, hooksRes, keysRes] = await Promise.allSettled([
+    const [actRes, flowsRes, hooksRes, keysRes, sysRes] = await Promise.allSettled([
       apiFetch<{ data: CmsActivityEntry[] }>("/api/activity?limit=8"),
       apiFetch<{ data: FlowSummary[] }>("/api/flows"),
       apiFetch<{ data: WebhookSummary[] }>("/api/webhooks"),
       apiFetch<{ data: Array<{ id: string }> }>("/api/keys"),
+      apiFetch<{ data: { pending: Array<{ name: string; description: string }> } }>(
+        "/api/settings/system"
+      ),
     ]);
+
+    if (sysRes.status === "fulfilled") {
+      pendingMigrations.value = sysRes.value.data.pending ?? [];
+    }
 
     if (keysRes.status === "fulfilled") {
       hasApiKeys.value = (keysRes.value.data?.length ?? 0) > 0;
@@ -465,6 +494,25 @@ function shortTime(ts: string): string {
           <span>API Sandbox</span>
         </RouterLink>
       </div>
+    </div>
+
+    <!-- Pending System Migration Banner (Admin only) -->
+    <div
+      v-if="isAdmin && pendingMigrations.length > 0"
+      class="flex flex-wrap items-center justify-between gap-4 rounded-[8px] border border-accent-border bg-accent-soft px-4 py-3"
+    >
+      <div class="min-w-0">
+        <p class="text-[13px] font-semibold text-accent-ink">
+          Database update available ({{ pendingMigrations.length }} pending)
+        </p>
+        <p class="mt-0.5 text-[12px] text-muted">
+          {{ pendingMigrations[0]?.name }} — {{ pendingMigrations[0]?.description }}
+        </p>
+        <p v-if="migrationError" class="mt-1 text-[12px] text-negative-ink">{{ migrationError }}</p>
+      </div>
+      <Button size="sm" :disabled="applyingMigrations" @click="applyPendingSystemUpdate">
+        {{ applyingMigrations ? "Applying..." : "Apply System Update" }}
+      </Button>
     </div>
 
     <!-- Guided MCP Setup Callout (shown when no API keys exist yet) -->

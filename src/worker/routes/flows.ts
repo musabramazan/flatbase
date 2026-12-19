@@ -22,7 +22,7 @@ async function hasFlowTenantColumn(db: D1Database): Promise<boolean> {
     .all<{ name: string }>()
     .catch(() => null);
   const enabled = (rows?.results ?? []).some((r) => r.name === "tenant_id");
-  flowTenantColCache.set(db, enabled);
+  if (enabled) flowTenantColCache.set(db, true);
   return enabled;
 }
 

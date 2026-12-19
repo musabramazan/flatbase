@@ -1,0 +1,31 @@
+name: Sync Upstream Yunus
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Upstream Yunus branch to sync from"
+        required: false
+        default: "main"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    if: github.repository != 'musabramazan/yunus'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Merge upstream Yunus updates
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/musabramazan/yunus.git
+          git fetch upstream "${{ github.event.inputs.branch }}"
+          git merge --no-edit "upstream/${{ github.event.inputs.branch }}"
+          git push origin HEAD

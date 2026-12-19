@@ -1,5 +1,6 @@
 {
   "name": "yunus",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,6 +15,7 @@
     "db:reset:local": "rm -rf .wrangler/state/v3/d1 && wrangler d1 migrations apply DB --local",
     "deploy": "pnpm run security:static && vite build && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "deploy:setup": "node scripts/deploy-setup.mjs",
+    "update": "git pull && pnpm install && pnpm run deploy",
     "security:static": "node scripts/security-check.mjs --static-only",
     "security:check": "node scripts/security-check.mjs",
     "test": "vitest run"

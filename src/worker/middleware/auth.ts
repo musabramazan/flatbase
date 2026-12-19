@@ -58,7 +58,7 @@ export async function hasBaasApiKeyColumns(db: D1Database): Promise<boolean> {
     .catch(() => null);
   const cols = new Set((rows?.results ?? []).map((r) => r.name));
   const enabled = cols.has("key_type") && cols.has("tenant_id") && cols.has("allowed_origins");
-  baasApiKeyColumnsCache.set(db, enabled);
+  if (enabled) baasApiKeyColumnsCache.set(db, true);
   return enabled;
 }
 
