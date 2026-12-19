@@ -1,7 +1,9 @@
 import type { AuthUser } from "@shared/types";
 import type { AppContext } from "../middleware/auth";
+import { decryptSecretValue } from "./crypto";
 import { assertCollection, HttpError } from "./db";
 import { getSchema, quoteIdent } from "./schema";
+import { collectionHasTenantColumn } from "./tenants";
 import { assertValidWebhookUrl } from "./webhooks";
 
 export type FlowTriggerType = "event" | "schedule" | "manual";
@@ -47,6 +49,7 @@ export type FlowOperation =
 
 export interface CmsFlow {
   id: string;
+  tenant_id: string | null;
   name: string;
   description: string | null;
   status: "active" | "inactive";
@@ -59,6 +62,7 @@ export interface CmsFlow {
 
 export interface RawFlowRow {
   id: string;
+  tenant_id?: string | null;
   name: string;
   description: string | null;
   status: "active" | "inactive";
@@ -110,6 +114,7 @@ export function parseFlowRow(row: RawFlowRow): CmsFlow {
   }
   return {
     id: row.id,
+    tenant_id: row.tenant_id ?? null,
     name: row.name,
     description: row.description,
     status: row.status,
@@ -136,12 +141,95 @@ export function interpolateTemplate(
   template: string,
   context: Record<string, unknown>
 ): string {
-  return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, expr: string) => {
+  return template.replace(/\{\{\s*(\$?[a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, expr: string) => {
     const value = resolvePath(context, expr);
     if (value === undefined || value === null) return "";
     if (typeof value === "object") return JSON.stringify(value);
     return String(value);
   });
+}
+
+const SECRET_PLACEHOLDER_RE = /\{\{\s*\$secret\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+
+function extractReferencedSecretNames(operations: FlowOperation[]): string[] {
+  const names = new Set<string>();
+  const scan = (str: string | undefined) => {
+    if (!str) return;
+    for (const match of str.matchAll(SECRET_PLACEHOLDER_RE)) {
+      if (match[1]) names.add(match[1]);
+    }
+  };
+  for (const op of operations) {
+    if (op.type === "http_request") {
+      scan(op.url);
+      scan(op.body);
+      if (op.headers) {
+        for (const hv of Object.values(op.headers)) scan(hv);
+      }
+    }
+  }
+  return Array.from(names);
+}
+
+async function resolveFlowSecrets(
+  env: Env,
+  tenantId: string | null,
+  names: string[]
+): Promise<{ secretMap: Record<string, string>; secretValues: string[] }> {
+  const secretMap: Record<string, string> = {};
+  const secretValues: string[] = [];
+  if (names.length === 0) return { secretMap, secretValues };
+
+  const placeholders = names.map(() => "?").join(", ");
+  // Strict tenant isolation: tenant-scoped flows ONLY read secrets owned by that tenant
+  const query = tenantId
+    ? env.DB.prepare(
+        `SELECT name, ciphertext, iv FROM _cms_env_secrets WHERE tenant_id = ? AND name IN (${placeholders})`
+      ).bind(tenantId, ...names)
+    : env.DB.prepare(
+        `SELECT name, ciphertext, iv FROM _cms_env_secrets WHERE tenant_id IS NULL AND name IN (${placeholders})`
+      ).bind(...names);
+
+  const rows = await query
+    .all<{ name: string; ciphertext: string; iv: string }>()
+    .catch(() => ({ results: [] as Array<{ name: string; ciphertext: string; iv: string }> }));
+
+  for (const row of rows.results ?? []) {
+    try {
+      const plaintext = await decryptSecretValue(env, row.ciphertext, row.iv);
+      secretMap[row.name] = plaintext;
+      if (plaintext.length >= 4) {
+        secretValues.push(plaintext);
+      }
+    } catch {
+      // Skip undecryptable secret
+    }
+  }
+  return { secretMap, secretValues };
+}
+
+function redactString(input: string, secrets: string[]): string {
+  let out = input;
+  for (const secret of secrets) {
+    if (secret && out.includes(secret)) {
+      out = out.split(secret).join("[REDACTED]");
+    }
+  }
+  return out;
+}
+
+export function redactSecrets(value: unknown, secrets: string[]): unknown {
+  if (secrets.length === 0 || value === null || value === undefined) return value;
+  if (typeof value === "string") return redactString(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => redactSecrets(item, secrets));
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = redactSecrets(v, secrets);
+    }
+    return out;
+  }
+  return value;
 }
 
 function interpolateRecord(
@@ -202,6 +290,17 @@ export async function executeFlow(
     now: new Date().toISOString(),
   };
 
+  const referencedSecrets = extractReferencedSecretNames(flow.operations);
+  const { secretMap, secretValues } = await resolveFlowSecrets(
+    env,
+    flow.tenant_id ?? null,
+    referencedSecrets
+  );
+  const httpTemplateContext: Record<string, unknown> = {
+    ...templateContext,
+    $secret: secretMap,
+  };
+
   const steps: FlowStepResult[] = [];
   let runError: string | null = null;
 
@@ -217,7 +316,7 @@ export async function executeFlow(
         const message = interpolateTemplate(op.message, templateContext);
         output = { message };
       } else if (op.type === "http_request") {
-        const targetUrl = interpolateTemplate(op.url, templateContext);
+        const targetUrl = interpolateTemplate(op.url, httpTemplateContext);
         assertValidWebhookUrl(targetUrl);
 
         const method = op.method ?? "POST";
@@ -227,7 +326,7 @@ export async function executeFlow(
         if (op.headers) {
           for (const [hk, hv] of Object.entries(op.headers)) {
             if (hk.toLowerCase() === "host" || hk.toLowerCase() === "content-length") continue;
-            headers[hk] = interpolateTemplate(hv, templateContext);
+            headers[hk] = interpolateTemplate(hv, httpTemplateContext);
           }
         }
 
@@ -235,7 +334,7 @@ export async function executeFlow(
         if (method !== "GET") {
           headers["Content-Type"] = headers["Content-Type"] ?? "application/json";
           body = op.body
-            ? interpolateTemplate(op.body, templateContext)
+            ? interpolateTemplate(op.body, httpTemplateContext)
             : JSON.stringify(templateContext);
         }
 
@@ -261,6 +360,21 @@ export async function executeFlow(
           throw new HttpError(400, "INVALID_COLLECTION", `Cannot write to "${op.collection}".`);
         }
         const data = interpolateRecord(op.data, templateContext);
+        if (flow.tenant_id && collectionHasTenantColumn(col)) {
+          if (
+            "tenant_id" in data &&
+            data.tenant_id !== undefined &&
+            data.tenant_id !== null &&
+            String(data.tenant_id) !== flow.tenant_id
+          ) {
+            throw new HttpError(
+              403,
+              "TENANT_ISOLATION_VIOLATION",
+              "Tenant-scoped flow cannot create records in a different tenant."
+            );
+          }
+          data.tenant_id = flow.tenant_id;
+        }
         const validFieldSet = new Set(col.fields.map((f) => f.name));
         const entries = Object.entries(data).filter(([k]) => validFieldSet.has(k));
         if (entries.length === 0) {
@@ -290,6 +404,21 @@ export async function executeFlow(
           throw new Error(`Cannot update "${targetCollection}".`);
         }
         const data = interpolateRecord(op.data, templateContext);
+        const enforceTenant = Boolean(flow.tenant_id && collectionHasTenantColumn(col));
+        if (enforceTenant) {
+          if (
+            "tenant_id" in data &&
+            data.tenant_id !== undefined &&
+            data.tenant_id !== null &&
+            String(data.tenant_id) !== flow.tenant_id
+          ) {
+            throw new HttpError(
+              403,
+              "TENANT_ISOLATION_VIOLATION",
+              "Tenant-scoped flow cannot move records to a different tenant."
+            );
+          }
+        }
         const validFieldSet = new Set(col.fields.map((f) => f.name));
         const entries = Object.entries(data).filter(
           ([k]) => validFieldSet.has(k) && k !== col.primaryKey
@@ -298,10 +427,16 @@ export async function executeFlow(
           throw new Error(`No valid updatable columns for "${col.collection}".`);
         }
         const setSql = entries.map(([k]) => `${quoteIdent(k)} = ?`).join(", ");
+        const whereSql = enforceTenant
+          ? `${quoteIdent(col.primaryKey)} = ? AND "tenant_id" = ?`
+          : `${quoteIdent(col.primaryKey)} = ?`;
+        const bindArgs = enforceTenant
+          ? [...entries.map(([, v]) => v), targetId, flow.tenant_id]
+          : [...entries.map(([, v]) => v), targetId];
         const result = await env.DB.prepare(
-          `UPDATE ${quoteIdent(col.collection)} SET ${setSql} WHERE ${quoteIdent(col.primaryKey)} = ?`
+          `UPDATE ${quoteIdent(col.collection)} SET ${setSql} WHERE ${whereSql}`
         )
-          .bind(...entries.map(([, v]) => v), targetId)
+          .bind(...bindArgs)
           .run();
         output = { collection: col.collection, item: targetId, changes: result.meta.changes ?? 0 };
       }
@@ -311,11 +446,12 @@ export async function executeFlow(
         type: op.type,
         name: stepName,
         status: "success",
-        output,
+        output: redactSecrets(output, secretValues),
         duration_ms: Date.now() - stepStart,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const message = redactString(rawMessage, secretValues);
       runError = message;
       steps.push({
         index: i,
@@ -367,8 +503,16 @@ export function dispatchFlows(
         `SELECT * FROM _cms_flows WHERE status = 'active' AND trigger_type = 'event'`
       ).all<RawFlowRow>();
 
+      const eventTenantId =
+        (input.payload && input.payload.tenant_id !== undefined && input.payload.tenant_id !== null
+          ? String(input.payload.tenant_id)
+          : null) ??
+        input.user?.tenant_id ??
+        null;
+
       const flows = (rows.results ?? []).map(parseFlowRow);
       for (const flow of flows) {
+        if (flow.tenant_id && flow.tenant_id !== eventTenantId) continue;
         const cols = flow.trigger_config.collections ?? ["*"];
         const acts = flow.trigger_config.actions ?? ["create", "update", "delete"];
         const matchesCol = cols.includes("*") || cols.includes(input.collection);

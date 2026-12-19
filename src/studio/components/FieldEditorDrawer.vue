@@ -6,6 +6,7 @@ import type {
   FieldDisplayType,
   FieldInterfaceType,
   FieldMeta,
+  FieldValidation,
   SupportedSqlType,
 } from "@shared/types";
 import { apiFetch, ApiError } from "@/lib/api";
@@ -47,6 +48,13 @@ const form = reactive({
   note: "",
   readonly: false,
   hidden: false,
+  required: false,
+  valFormat: "" as "" | "email" | "url" | "uuid",
+  valMinLength: "",
+  valMaxLength: "",
+  valMin: "",
+  valMax: "",
+  valPattern: "",
 });
 
 const saving = ref(false);
@@ -95,6 +103,17 @@ watch(
       form.note = props.field.note ?? "";
       form.readonly = props.field.readonly;
       form.hidden = props.field.hidden;
+      form.required = props.field.required;
+      form.valFormat = props.field.validation?.format ?? "";
+      form.valMinLength =
+        props.field.validation?.minLength !== undefined ? String(props.field.validation.minLength) : "";
+      form.valMaxLength =
+        props.field.validation?.maxLength !== undefined ? String(props.field.validation.maxLength) : "";
+      form.valMin =
+        props.field.validation?.min !== undefined ? String(props.field.validation.min) : "";
+      form.valMax =
+        props.field.validation?.max !== undefined ? String(props.field.validation.max) : "";
+      form.valPattern = props.field.validation?.pattern ?? "";
     } else {
       form.field = "";
       form.sqlType = "TEXT";
@@ -110,6 +129,13 @@ watch(
       form.note = "";
       form.readonly = false;
       form.hidden = false;
+      form.required = false;
+      form.valFormat = "";
+      form.valMinLength = "";
+      form.valMaxLength = "";
+      form.valMin = "";
+      form.valMax = "";
+      form.valPattern = "";
     }
   },
   { immediate: true }
@@ -131,6 +157,29 @@ async function handleSave() {
         ? { table: form.fkTable, onDelete: form.fkOnDelete }
         : null;
 
+    const validationObj: FieldValidation = {};
+    if (form.valFormat) validationObj.format = form.valFormat;
+    if (form.valMinLength.trim() !== "") {
+      const n = Number.parseInt(form.valMinLength, 10);
+      if (Number.isFinite(n) && n >= 0) validationObj.minLength = n;
+    }
+    if (form.valMaxLength.trim() !== "") {
+      const n = Number.parseInt(form.valMaxLength, 10);
+      if (Number.isFinite(n) && n >= 0) validationObj.maxLength = n;
+    }
+    if (form.valMin.trim() !== "") {
+      const n = Number(form.valMin);
+      if (Number.isFinite(n)) validationObj.min = n;
+    }
+    if (form.valMax.trim() !== "") {
+      const n = Number(form.valMax);
+      if (Number.isFinite(n)) validationObj.max = n;
+    }
+    if (form.valPattern.trim()) {
+      validationObj.pattern = form.valPattern.trim();
+    }
+    const validation = Object.keys(validationObj).length > 0 ? validationObj : null;
+
     let sql: string[] = [];
 
     if (isEdit.value && props.field) {
@@ -140,6 +189,8 @@ async function handleSave() {
         note: form.note.trim() || null,
         readonly: form.readonly,
         hidden: form.hidden,
+        required: form.required,
+        validation,
       };
       if (!isPk.value) {
         if (form.field.trim() !== props.field.name) {
@@ -179,6 +230,8 @@ async function handleSave() {
             note: form.note.trim() || null,
             readonly: form.readonly,
             hidden: form.hidden,
+            required: form.required,
+            validation,
           }),
         }
       );
@@ -378,6 +431,58 @@ async function handleDrop() {
         <div class="flex items-center justify-between text-xs">
           <span class="text-ink">Hidden from default table view</span>
           <Switch v-model="form.hidden" />
+        </div>
+        <div v-if="!isPk" class="flex items-center justify-between text-xs">
+          <span class="text-ink">Required on create</span>
+          <Switch v-model="form.required" />
+        </div>
+      </div>
+
+      <!-- Field-Level Validation Rules -->
+      <div v-if="!isPk" class="space-y-3 rounded-[6px] border border-line bg-subtle p-3">
+        <p class="text-[11px] font-semibold uppercase tracking-wide text-faint">
+          API Validation Rules
+        </p>
+
+        <div class="space-y-1.5">
+          <Label>Format</Label>
+          <Select
+            v-model="form.valFormat"
+            :nullable="true"
+            placeholder="None"
+            :options="[
+              { label: 'Email address', value: 'email' },
+              { label: 'HTTP(S) URL', value: 'url' },
+              { label: 'UUID', value: 'uuid' },
+            ]"
+          />
+        </div>
+
+        <div v-if="form.sqlType === 'TEXT'" class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <Label>Min length</Label>
+            <Input v-model="form.valMinLength" type="number" min="0" placeholder="—" />
+          </div>
+          <div class="space-y-1">
+            <Label>Max length</Label>
+            <Input v-model="form.valMaxLength" type="number" min="0" placeholder="—" />
+          </div>
+        </div>
+
+        <div v-if="form.sqlType === 'INTEGER' || form.sqlType === 'REAL'" class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <Label>Min value</Label>
+            <Input v-model="form.valMin" type="number" step="any" placeholder="—" />
+          </div>
+          <div class="space-y-1">
+            <Label>Max value</Label>
+            <Input v-model="form.valMax" type="number" step="any" placeholder="—" />
+          </div>
+        </div>
+
+        <div v-if="form.sqlType === 'TEXT'" class="space-y-1">
+          <Label>Regex pattern</Label>
+          <Input v-model="form.valPattern" placeholder="e.g. ^[a-z0-9-]+$" class="font-mono text-xs" />
         </div>
       </div>
 

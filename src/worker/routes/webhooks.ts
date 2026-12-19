@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { CmsWebhookDelivery } from "@shared/types";
 import { HttpError } from "../lib/db";
 import { getSchema } from "../lib/schema";
+import { hasMultitenancy } from "../lib/tenants";
 import {
   assertValidWebhookUrl,
   deliverWebhook,
@@ -13,12 +14,26 @@ import { type AppVariables, requireAdmin, requireAuth } from "../middleware/auth
 
 export const webhookRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
+const webhookTenantColCache = new WeakMap<D1Database, boolean>();
+async function hasWebhookTenantColumn(db: D1Database): Promise<boolean> {
+  const cached = webhookTenantColCache.get(db);
+  if (cached !== undefined) return cached;
+  const rows = await db
+    .prepare(`PRAGMA table_info(_cms_webhooks)`)
+    .all<{ name: string }>()
+    .catch(() => null);
+  const enabled = (rows?.results ?? []).some((r) => r.name === "tenant_id");
+  webhookTenantColCache.set(db, enabled);
+  return enabled;
+}
+
 webhookRoutes.use("*", requireAuth, requireAdmin);
 
 const actionEnum = z.enum(["create", "update", "delete", "upload", "ddl"]);
 
 const createWebhookSchema = z.object({
   name: z.string().trim().min(1, "Webhook name is required.").max(120),
+  tenant_id: z.string().trim().min(1).max(120).nullable().optional(),
   url: z.string().trim().min(1, "Target URL is required."),
   method: z.enum(["POST", "PUT", "PATCH"]).default("POST"),
   status: z.enum(["active", "inactive"]).default("active"),
@@ -30,6 +45,7 @@ const createWebhookSchema = z.object({
 
 const updateWebhookSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
+  tenant_id: z.string().trim().min(1).max(120).nullable().optional(),
   url: z.string().trim().min(1).optional(),
   method: z.enum(["POST", "PUT", "PATCH"]).optional(),
   status: z.enum(["active", "inactive"]).optional(),
@@ -72,13 +88,37 @@ function serializeDelivery(row: RawDeliveryRow): CmsWebhookDelivery {
 }
 
 webhookRoutes.get("/", async (c) => {
-  const res = await c.env.DB.prepare(
-    `SELECT w.*,
-            (SELECT d.success FROM _cms_webhook_deliveries d WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1) AS last_success,
-            (SELECT d.error FROM _cms_webhook_deliveries d WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1) AS last_error
-     FROM _cms_webhooks w
-     ORDER BY w.created_at DESC, w.name ASC`
-  ).all<RawWebhookRow & { last_success: number | null; last_error: string | null }>();
+  const tenantFilter = c.req.query("tenant_id");
+  const hasTenantCol = await hasWebhookTenantColumn(c.env.DB);
+  let stmt;
+  if (hasTenantCol && tenantFilter === "__global__") {
+    stmt = c.env.DB.prepare(
+      `SELECT w.*,
+              (SELECT d.success FROM _cms_webhook_deliveries d WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1) AS last_success,
+              (SELECT d.error FROM _cms_webhook_deliveries d WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1) AS last_error
+       FROM _cms_webhooks w
+       WHERE w.tenant_id IS NULL
+       ORDER BY w.created_at DESC, w.name ASC`
+    );
+  } else if (hasTenantCol && tenantFilter) {
+    stmt = c.env.DB.prepare(
+      `SELECT w.*,
+              (SELECT d.success FROM _cms_webhook_deliveries d WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1) AS last_success,
+              (SELECT d.error FROM _cms_webhook_deliveries d WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1) AS last_error
+       FROM _cms_webhooks w
+       WHERE w.tenant_id = ?
+       ORDER BY w.created_at DESC, w.name ASC`
+    ).bind(tenantFilter);
+  } else {
+    stmt = c.env.DB.prepare(
+      `SELECT w.*,
+              (SELECT d.success FROM _cms_webhook_deliveries d WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1) AS last_success,
+              (SELECT d.error FROM _cms_webhook_deliveries d WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1) AS last_error
+       FROM _cms_webhooks w
+       ORDER BY w.created_at DESC, w.name ASC`
+    );
+  }
+  const res = await stmt.all<RawWebhookRow & { last_success: number | null; last_error: string | null }>();
   const rows = res.results ?? [];
   return c.json({
     data: rows.map((row) => ({
@@ -103,27 +143,59 @@ webhookRoutes.post("/", async (c) => {
   const allowPrivate =
     (c.env as unknown as Record<string, string | undefined>).ALLOW_PRIVATE_WEBHOOKS === "true";
   const validUrl = assertValidWebhookUrl(parsed.data.url, { allowPrivate });
+  const tenantId = parsed.data.tenant_id ?? null;
+  if (tenantId && (await hasMultitenancy(c.env.DB))) {
+    const exists = await c.env.DB.prepare(`SELECT id FROM _cms_tenants WHERE id = ?`)
+      .bind(tenantId)
+      .first<{ id: string }>();
+    if (!exists) {
+      throw new HttpError(404, "TENANT_NOT_FOUND", `Tenant "${tenantId}" not found.`);
+    }
+  }
+
   const id = crypto.randomUUID();
   const secretValue =
     parsed.data.secret && parsed.data.secret.trim() ? parsed.data.secret.trim() : null;
+  const hasTenantCol = await hasWebhookTenantColumn(c.env.DB);
 
-  await c.env.DB.prepare(
-    `INSERT INTO _cms_webhooks
-       (id, name, url, method, status, collections, actions, headers, secret)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      id,
-      parsed.data.name,
-      validUrl,
-      parsed.data.method,
-      parsed.data.status,
-      JSON.stringify(parsed.data.collections),
-      JSON.stringify(parsed.data.actions),
-      JSON.stringify(parsed.data.headers ?? {}),
-      secretValue
+  if (hasTenantCol) {
+    await c.env.DB.prepare(
+      `INSERT INTO _cms_webhooks
+         (id, tenant_id, name, url, method, status, collections, actions, headers, secret)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run();
+      .bind(
+        id,
+        tenantId,
+        parsed.data.name,
+        validUrl,
+        parsed.data.method,
+        parsed.data.status,
+        JSON.stringify(parsed.data.collections),
+        JSON.stringify(parsed.data.actions),
+        JSON.stringify(parsed.data.headers ?? {}),
+        secretValue
+      )
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      `INSERT INTO _cms_webhooks
+         (id, name, url, method, status, collections, actions, headers, secret)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        id,
+        parsed.data.name,
+        validUrl,
+        parsed.data.method,
+        parsed.data.status,
+        JSON.stringify(parsed.data.collections),
+        JSON.stringify(parsed.data.actions),
+        JSON.stringify(parsed.data.headers ?? {}),
+        secretValue
+      )
+      .run();
+  }
 
   const created = await c.env.DB.prepare("SELECT * FROM _cms_webhooks WHERE id = ?")
     .bind(id)
@@ -169,6 +241,17 @@ webhookRoutes.patch("/:id", async (c) => {
   const nextHeaders =
     parsed.data.headers !== undefined ? JSON.stringify(parsed.data.headers) : existing.headers;
 
+  const nextTenantId =
+    parsed.data.tenant_id !== undefined ? parsed.data.tenant_id : (existing.tenant_id ?? null);
+  if (nextTenantId && (await hasMultitenancy(c.env.DB))) {
+    const exists = await c.env.DB.prepare(`SELECT id FROM _cms_tenants WHERE id = ?`)
+      .bind(nextTenantId)
+      .first<{ id: string }>();
+    if (!exists) {
+      throw new HttpError(404, "TENANT_NOT_FOUND", `Tenant "${nextTenantId}" not found.`);
+    }
+  }
+
   let nextSecret = existing.secret;
   if (parsed.data.secret === null) {
     nextSecret = null;
@@ -176,23 +259,45 @@ webhookRoutes.patch("/:id", async (c) => {
     nextSecret = parsed.data.secret.trim();
   }
 
-  await c.env.DB.prepare(
-    `UPDATE _cms_webhooks
-     SET name = ?, url = ?, method = ?, status = ?, collections = ?, actions = ?, headers = ?, secret = ?, updated_at = datetime('now')
-     WHERE id = ?`
-  )
-    .bind(
-      nextName,
-      nextUrl,
-      nextMethod,
-      nextStatus,
-      nextCollections,
-      nextActions,
-      nextHeaders,
-      nextSecret,
-      id
+  const hasTenantCol = await hasWebhookTenantColumn(c.env.DB);
+  if (hasTenantCol) {
+    await c.env.DB.prepare(
+      `UPDATE _cms_webhooks
+       SET tenant_id = ?, name = ?, url = ?, method = ?, status = ?, collections = ?, actions = ?, headers = ?, secret = ?, updated_at = datetime('now')
+       WHERE id = ?`
     )
-    .run();
+      .bind(
+        nextTenantId,
+        nextName,
+        nextUrl,
+        nextMethod,
+        nextStatus,
+        nextCollections,
+        nextActions,
+        nextHeaders,
+        nextSecret,
+        id
+      )
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      `UPDATE _cms_webhooks
+       SET name = ?, url = ?, method = ?, status = ?, collections = ?, actions = ?, headers = ?, secret = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    )
+      .bind(
+        nextName,
+        nextUrl,
+        nextMethod,
+        nextStatus,
+        nextCollections,
+        nextActions,
+        nextHeaders,
+        nextSecret,
+        id
+      )
+      .run();
+  }
 
   const updated = await c.env.DB.prepare("SELECT * FROM _cms_webhooks WHERE id = ?")
     .bind(id)

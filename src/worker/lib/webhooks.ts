@@ -9,6 +9,7 @@ import { HttpError } from "./db";
 
 export interface RawWebhookRow {
   id: string;
+  tenant_id?: string | null;
   name: string;
   url: string;
   method: WebhookMethod;
@@ -210,6 +211,7 @@ export function parseJsonHeaders(raw: string | null): Record<string, string> {
 export function serializeWebhookRow(row: RawWebhookRow): CmsWebhook {
   return {
     id: row.id,
+    tenant_id: row.tenant_id ?? null,
     name: row.name,
     url: row.url,
     method: row.method,
@@ -397,7 +399,18 @@ export function dispatchWebhooks(
       const rows = res.results ?? [];
       if (rows.length === 0) return;
 
+      const payloadTenant =
+        event.payload &&
+        typeof event.payload === "object" &&
+        "tenant_id" in event.payload &&
+        (event.payload as Record<string, unknown>).tenant_id !== undefined &&
+        (event.payload as Record<string, unknown>).tenant_id !== null
+          ? String((event.payload as Record<string, unknown>).tenant_id)
+          : null;
+      const eventTenantId = payloadTenant ?? event.user?.tenant_id ?? null;
+
       const matching = rows.filter((hook) => {
+        if (hook.tenant_id && hook.tenant_id !== eventTenantId) return false;
         const actions = parseJsonArray<WebhookAction>(hook.actions);
         const collections = parseJsonArray<string>(hook.collections);
         const actionMatch = actions.includes(event.action);

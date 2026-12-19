@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { Check, Copy, ExternalLink, KeyRound, Monitor, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-vue-next";
-import type { CmsSettings, StudioThemePreference } from "@shared/types";
+import { Check, Copy, ExternalLink, KeyRound, Lock, Monitor, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-vue-next";
+import type { ApiKeyType, CmsEnvSecret, CmsSettings, CmsTenant, StudioThemePreference } from "@shared/types";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 import { useSchemaStore } from "@/stores/schema";
@@ -137,6 +137,9 @@ interface ScopedApiKey {
   id: string;
   name: string;
   key_prefix: string;
+  key_type?: ApiKeyType;
+  tenant_id?: string | null;
+  allowed_origins?: string[];
   scopes: string[];
   status: "active" | "revoked" | "expired";
   expires_at: string | null;
@@ -145,15 +148,122 @@ interface ScopedApiKey {
 }
 
 const apiKeys = ref<ScopedApiKey[]>([]);
+const tenants = ref<CmsTenant[]>([]);
 const loadingKeys = ref(false);
 const keyNameInput = ref("");
-const keyScopeInput = ref<"*" | "read" | "write">("read");
+const keyTypeInput = ref<ApiKeyType>("secret");
+const keyScopeInput = ref<"*" | "read" | "write" | "custom">("read");
+const customScopesInput = ref("");
+const keyTenantInput = ref<string>("__none__");
+const keyAllowedOriginsInput = ref("");
 const keyExpiryInput = ref<string>("90");
 const creatingKey = ref(false);
 const createdKeySecret = ref<string | null>(null);
 const copiedKeySecret = ref(false);
 const keyError = ref<string | null>(null);
 const copiedMcpConfig = ref(false);
+
+// Encrypted Flow / Integration Secrets
+const envSecrets = ref<CmsEnvSecret[]>([]);
+const loadingSecrets = ref(false);
+const secretNameInput = ref("");
+const secretValueInput = ref("");
+const secretTenantInput = ref<string>("__global__");
+const savingSecret = ref(false);
+const secretError = ref<string | null>(null);
+const copiedSecretRef = ref<string | null>(null);
+
+watch(keyTypeInput, (nextType) => {
+  if (nextType === "publishable" && keyScopeInput.value === "*") {
+    keyScopeInput.value = "custom";
+  }
+});
+
+const tenantNameMap = computed(() => {
+  const m = new Map<string, string>();
+  for (const t of tenants.value) m.set(t.id, t.name);
+  return m;
+});
+
+function appendCustomScope(scope: string) {
+  const existing = customScopesInput.value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!existing.includes(scope)) {
+    existing.push(scope);
+    customScopesInput.value = existing.join(", ");
+  }
+  keyScopeInput.value = "custom";
+}
+
+async function fetchTenants() {
+  if (!isAdmin.value) return;
+  try {
+    const res = await apiFetch<{ data: CmsTenant[] }>("/api/tenants");
+    tenants.value = res.data;
+  } catch {
+    tenants.value = [];
+  }
+}
+
+async function fetchEnvSecrets() {
+  if (!isAdmin.value) return;
+  loadingSecrets.value = true;
+  try {
+    const res = await apiFetch<{ data: CmsEnvSecret[] }>("/api/secrets");
+    envSecrets.value = res.data;
+  } catch {
+    envSecrets.value = [];
+  } finally {
+    loadingSecrets.value = false;
+  }
+}
+
+async function handleSaveSecret() {
+  const name = secretNameInput.value.trim();
+  const value = secretValueInput.value;
+  if (!name || !value || savingSecret.value) return;
+  savingSecret.value = true;
+  secretError.value = null;
+  try {
+    await apiFetch("/api/secrets", {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        value,
+        tenant_id: secretTenantInput.value === "__global__" ? null : secretTenantInput.value,
+      }),
+    });
+    secretNameInput.value = "";
+    secretValueInput.value = "";
+    await fetchEnvSecrets();
+  } catch (err) {
+    secretError.value =
+      err instanceof ApiError || err instanceof Error ? err.message : "Failed to save secret.";
+  } finally {
+    savingSecret.value = false;
+  }
+}
+
+async function handleDeleteSecret(id: string) {
+  secretError.value = null;
+  try {
+    await apiFetch(`/api/secrets/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await fetchEnvSecrets();
+  } catch (err) {
+    secretError.value =
+      err instanceof ApiError || err instanceof Error ? err.message : "Failed to delete secret.";
+  }
+}
+
+async function copySecretPlaceholder(name: string) {
+  await navigator.clipboard.writeText(`{{$secret.${name}}}`);
+  copiedSecretRef.value = name;
+  setTimeout(() => {
+    if (copiedSecretRef.value === name) copiedSecretRef.value = null;
+  }, 1500);
+}
 
 const mcpEndpoint = computed(() => `${origin.value}/api/mcp`);
 const mcpConfigSnippet = computed(() => {
@@ -197,7 +307,11 @@ async function fetchApiKeys() {
 watch(
   isTokensSection,
   (active) => {
-    if (active) void fetchApiKeys();
+    if (active) {
+      void fetchApiKeys();
+      void fetchTenants();
+      void fetchEnvSecrets();
+    }
   },
   { immediate: true }
 );
@@ -211,17 +325,47 @@ async function handleCreateApiKey() {
   try {
     const days = keyExpiryInput.value === "never" ? null : Number(keyExpiryInput.value);
     const scopes =
-      keyScopeInput.value === "write" ? ["read", "write"] : [keyScopeInput.value];
+      keyScopeInput.value === "custom"
+        ? customScopesInput.value
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : keyScopeInput.value === "write"
+          ? ["read", "write"]
+          : [keyScopeInput.value];
+
+    if (scopes.length === 0) {
+      keyError.value = "Provide at least one scope (e.g. posts:read, files:upload_private).";
+      creatingKey.value = false;
+      return;
+    }
+
+    const allowedOrigins =
+      keyTypeInput.value === "publishable" && keyAllowedOriginsInput.value.trim()
+        ? keyAllowedOriginsInput.value
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : null;
+
+    const tenantId =
+      keyTenantInput.value && keyTenantInput.value !== "__none__" ? keyTenantInput.value : null;
+
     const res = await apiFetch<{ data: ScopedApiKey & { token: string } }>("/api/keys", {
       method: "POST",
       body: JSON.stringify({
         name,
+        key_type: keyTypeInput.value,
         scopes,
+        tenant_id: tenantId,
+        allowed_origins: allowedOrigins,
         expires_in_days: days,
       }),
     });
     createdKeySecret.value = res.data.token;
     keyNameInput.value = "";
+    customScopesInput.value = "";
+    keyAllowedOriginsInput.value = "";
     await fetchApiKeys();
   } catch (err) {
     keyError.value =
@@ -627,39 +771,113 @@ async function copyText(text: string, target: "token" | "curl") {
         </div>
 
         <div class="space-y-4 p-5">
-          <form class="flex flex-wrap items-center gap-2" @submit.prevent="handleCreateApiKey">
-            <Input
-              v-model="keyNameInput"
-              placeholder="Key name (e.g. Astro SSG Build)"
-              class="min-w-[200px] flex-1"
-            />
-            <Select
-              aria-label="Key scope"
-              class="w-36"
-              :model-value="keyScopeInput"
-              :options="[
-                { label: 'Read-only', value: 'read' },
-                { label: 'Read & Write', value: 'write' },
-                { label: 'Full access', value: '*' },
-              ]"
-              @update:model-value="(val) => val && (keyScopeInput = val as '*' | 'read' | 'write')"
-            />
-            <Select
-              aria-label="Key expiry"
-              class="w-32"
-              :model-value="keyExpiryInput"
-              :options="[
-                { label: '30 days', value: '30' },
-                { label: '90 days', value: '90' },
-                { label: '1 year', value: '365' },
-                { label: 'No expiry', value: 'never' },
-              ]"
-              @update:model-value="(val) => val && (keyExpiryInput = val)"
-            />
-            <Button type="submit" size="md" :disabled="creatingKey || !keyNameInput.trim()">
-              <Plus class="h-3.5 w-3.5" />
-              <span>{{ creatingKey ? "Creating..." : "Create Key" }}</span>
-            </Button>
+          <form class="space-y-3" @submit.prevent="handleCreateApiKey">
+            <div class="flex flex-wrap items-center gap-2">
+              <Input
+                v-model="keyNameInput"
+                placeholder="Key name (e.g. Marketing Site Key)"
+                class="min-w-[180px] flex-1"
+              />
+              <Select
+                aria-label="Key type"
+                class="w-36"
+                :model-value="keyTypeInput"
+                :options="[
+                  { label: 'Secret (yun_k_)', value: 'secret' },
+                  { label: 'Publishable (yun_pk_)', value: 'publishable' },
+                ]"
+                @update:model-value="(val) => val && (keyTypeInput = val as ApiKeyType)"
+              />
+              <Select
+                aria-label="Key scope"
+                class="w-36"
+                :model-value="keyScopeInput"
+                :options="
+                  keyTypeInput === 'publishable'
+                    ? [
+                        { label: 'Read-only', value: 'read' },
+                        { label: 'Custom scopes', value: 'custom' },
+                      ]
+                    : [
+                        { label: 'Read-only', value: 'read' },
+                        { label: 'Read & Write', value: 'write' },
+                        { label: 'Full access', value: '*' },
+                        { label: 'Custom scopes', value: 'custom' },
+                      ]
+                "
+                @update:model-value="
+                  (val) => val && (keyScopeInput = val as '*' | 'read' | 'write' | 'custom')
+                "
+              />
+              <Select
+                aria-label="Key expiry"
+                class="w-28"
+                :model-value="keyExpiryInput"
+                :options="[
+                  { label: '30 days', value: '30' },
+                  { label: '90 days', value: '90' },
+                  { label: '1 year', value: '365' },
+                  { label: 'No expiry', value: 'never' },
+                ]"
+                @update:model-value="(val) => val && (keyExpiryInput = val)"
+              />
+              <Button type="submit" size="md" :disabled="creatingKey || !keyNameInput.trim()">
+                <Plus class="h-3.5 w-3.5" />
+                <span>{{ creatingKey ? "Creating..." : "Create Key" }}</span>
+              </Button>
+            </div>
+
+            <!-- Granular scopes input & quick helpers -->
+            <div v-if="keyScopeInput === 'custom'" class="space-y-1.5 rounded-[6px] border border-rule bg-subtle p-3">
+              <Input
+                v-model="customScopesInput"
+                placeholder="Comma-separated scopes: pages:read, submissions:create, files:upload_private"
+                class="font-mono text-xs"
+              />
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span class="text-faint">Quick add:</span>
+                <button
+                  type="button"
+                  class="cursor-pointer rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-muted hover:text-ink"
+                  @click="appendCustomScope('files:upload_private')"
+                >
+                  + files:upload_private
+                </button>
+                <button
+                  v-for="col in schemaStore.userCollections.value.slice(0, 4)"
+                  :key="col.collection"
+                  type="button"
+                  class="cursor-pointer rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-muted hover:text-ink"
+                  @click="appendCustomScope(`${col.collection}:read`)"
+                >
+                  + {{ col.collection }}:read
+                </button>
+              </div>
+            </div>
+
+            <!-- Publishable key tenant & origin binding -->
+            <div
+              v-if="keyTypeInput === 'publishable' || (isAdmin && tenants.length > 0)"
+              class="flex flex-wrap items-center gap-2"
+            >
+              <Select
+                v-if="isAdmin && tenants.length > 0"
+                aria-label="Bind to tenant"
+                class="w-48"
+                :model-value="keyTenantInput"
+                :options="[
+                  { label: 'No tenant binding', value: '__none__' },
+                  ...tenants.map((t) => ({ label: `Tenant: ${t.name}`, value: t.id })),
+                ]"
+                @update:model-value="(val) => val && (keyTenantInput = val)"
+              />
+              <Input
+                v-if="keyTypeInput === 'publishable'"
+                v-model="keyAllowedOriginsInput"
+                placeholder="Allowed origins (optional, e.g. https://site.example.com)"
+                class="min-w-[240px] flex-1 font-mono text-xs"
+              />
+            </div>
           </form>
 
           <Alert v-if="keyError" variant="negative">{{ keyError }}</Alert>
@@ -715,7 +933,25 @@ async function copyText(text: string, target: "token" | "curl") {
                   :key="key.id"
                   class="group h-10 transition-colors hover:bg-subtle"
                 >
-                  <td class="px-3 font-medium text-ink">{{ key.name }}</td>
+                  <td class="px-3 font-medium text-ink">
+                    <div class="flex items-center gap-1.5">
+                      <span>{{ key.name }}</span>
+                      <Badge
+                        v-if="key.key_type === 'publishable'"
+                        variant="accent"
+                        class="text-[10px]"
+                      >
+                        publishable
+                      </Badge>
+                      <Badge
+                        v-if="key.tenant_id"
+                        variant="neutral"
+                        class="text-[10px]"
+                      >
+                        {{ tenantNameMap.get(key.tenant_id) ?? key.tenant_id.slice(0, 8) }}
+                      </Badge>
+                    </div>
+                  </td>
                   <td class="px-3 font-mono text-xs text-muted">{{ key.key_prefix }}…</td>
                   <td class="px-3">
                     <Badge variant="outline" class="font-mono text-[10px]">
@@ -752,6 +988,115 @@ async function copyText(text: string, target: "token" | "curl") {
                       <Trash2 class="h-3 w-3" />
                       <span>Revoke</span>
                     </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </Card>
+
+      <!-- Encrypted Flow & Integration Secrets (Admin only) -->
+      <Card v-if="isAdmin" class="overflow-hidden">
+        <div class="border-b border-rule px-5 py-3.5">
+          <div class="flex items-center gap-2">
+            <Lock class="h-4 w-4 text-accent" />
+            <h2 class="text-[14px] font-semibold text-ink">Encrypted Secrets</h2>
+          </div>
+          <p class="mt-0.5 text-xs text-muted">
+            AES-256-GCM write-only secrets for Flow HTTP requests. Reference as
+            <code class="font-mono text-ink">&#123;&#123;$secret.NAME&#125;&#125;</code>.
+          </p>
+        </div>
+
+        <div class="space-y-4 p-5">
+          <form class="flex flex-wrap items-center gap-2" @submit.prevent="handleSaveSecret">
+            <Input
+              v-model="secretNameInput"
+              placeholder="SECRET_NAME (e.g. RESEND_API_KEY)"
+              class="min-w-[180px] flex-1 font-mono text-xs"
+            />
+            <Input
+              v-model="secretValueInput"
+              type="password"
+              placeholder="Secret value (never shown again)"
+              class="min-w-[200px] flex-1 text-xs"
+            />
+            <Select
+              v-if="tenants.length > 0"
+              aria-label="Secret tenant scope"
+              class="w-40"
+              :model-value="secretTenantInput"
+              :options="[
+                { label: 'Global', value: '__global__' },
+                ...tenants.map((t) => ({ label: t.name, value: t.id })),
+              ]"
+              @update:model-value="(val) => val && (secretTenantInput = val)"
+            />
+            <Button
+              type="submit"
+              size="md"
+              :disabled="savingSecret || !secretNameInput.trim() || !secretValueInput"
+            >
+              <Plus class="h-3.5 w-3.5" />
+              <span>{{ savingSecret ? "Saving..." : "Save Secret" }}</span>
+            </Button>
+          </form>
+
+          <Alert v-if="secretError" variant="negative">{{ secretError }}</Alert>
+        </div>
+
+        <div class="border-t border-rule bg-surface">
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-left text-[13px]">
+              <thead>
+                <tr class="h-8 border-b border-rule bg-surface text-[11px] font-medium text-faint">
+                  <th class="px-3 font-medium">Name</th>
+                  <th class="px-3 font-medium">Scope</th>
+                  <th class="px-3 font-medium">Updated</th>
+                  <th class="w-36 pr-2" aria-label="Secret actions" />
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-rule">
+                <tr v-if="!loadingSecrets && envSecrets.length === 0">
+                  <td colspan="4" class="px-4 py-6 text-center text-xs text-faint">
+                    No encrypted secrets configured yet.
+                  </td>
+                </tr>
+                <tr
+                  v-for="sec in envSecrets"
+                  :key="sec.id"
+                  class="group h-10 transition-colors hover:bg-subtle"
+                >
+                  <td class="px-3 font-mono text-xs font-medium text-ink">{{ sec.name }}</td>
+                  <td class="px-3">
+                    <Badge variant="neutral" class="text-[10px]">
+                      {{ sec.tenant_id ? (tenantNameMap.get(sec.tenant_id) ?? sec.tenant_id.slice(0, 8)) : "Global" }}
+                    </Badge>
+                  </td>
+                  <td class="px-3 font-mono text-xs tabular-nums text-faint">
+                    {{ formatKeyDate(sec.updated_at) }}
+                  </td>
+                  <td class="pr-2 text-right">
+                    <div class="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-xs text-muted hover:bg-raised hover:text-ink"
+                        @click="copySecretPlaceholder(sec.name)"
+                      >
+                        <Check v-if="copiedSecretRef === sec.name" class="h-3 w-3 text-positive" />
+                        <Copy v-else class="h-3 w-3" />
+                        <span>{{ copiedSecretRef === sec.name ? "Copied" : "Ref" }}</span>
+                      </button>
+                      <button
+                        type="button"
+                        title="Delete secret"
+                        class="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-xs text-faint opacity-0 transition-opacity hover:bg-negative-bg hover:text-negative group-hover:opacity-100"
+                        @click="handleDeleteSecret(sec.id)"
+                      >
+                        <Trash2 class="h-3 w-3" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               </tbody>

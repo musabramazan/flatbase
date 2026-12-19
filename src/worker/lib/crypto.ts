@@ -281,3 +281,67 @@ export async function verifyJwt<T extends Record<string, unknown>>(
     return null;
   }
 }
+
+const SECRETS_HKDF_SALT = encoder.encode("yunus-env-secrets-salt-v1");
+const SECRETS_HKDF_INFO = encoder.encode("yunus-env-secrets-v1");
+
+async function deriveSecretsAesKey(env: Env): Promise<CryptoKey> {
+  const dedicated = (env as unknown as Record<string, string | undefined>).SECRETS_ENCRYPTION_KEY?.trim();
+  const rootSecret =
+    dedicated && dedicated.length >= 16 ? dedicated : await resolveJwtSecret(env);
+
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(rootSecret),
+    "HKDF",
+    false,
+    ["deriveKey"]
+  );
+
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: SECRETS_HKDF_SALT,
+      info: SECRETS_HKDF_INFO,
+    },
+    keyMaterial,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+export async function encryptSecretValue(
+  env: Env,
+  plaintext: string
+): Promise<{ ciphertext: string; iv: string }> {
+  const key = await deriveSecretsAesKey(env);
+  const ivBytes = new Uint8Array(12);
+  crypto.getRandomValues(ivBytes);
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: toArrayBuffer(ivBytes) },
+    key,
+    encoder.encode(plaintext)
+  );
+  return {
+    ciphertext: toBase64(new Uint8Array(encrypted)),
+    iv: toBase64(ivBytes),
+  };
+}
+
+export async function decryptSecretValue(
+  env: Env,
+  ciphertext: string,
+  iv: string
+): Promise<string> {
+  const key = await deriveSecretsAesKey(env);
+  const ivBytes = fromBase64(iv);
+  const cipherBytes = fromBase64(ciphertext);
+  const decrypted = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: toArrayBuffer(ivBytes) },
+    key,
+    toArrayBuffer(cipherBytes)
+  );
+  return decoder.decode(decrypted);
+}

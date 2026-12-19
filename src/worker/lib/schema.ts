@@ -5,6 +5,7 @@ import type {
   FieldDataType,
   FieldInterfaceType,
   FieldMeta,
+  FieldValidation,
   RelationSchema,
   SchemaSnapshot,
 } from "@shared/types";
@@ -57,6 +58,9 @@ interface CmsCollectionRow {
   hidden: number;
   singleton: number;
   sort: number | null;
+  public_write_rate_limit?: number | null;
+  require_turnstile?: number;
+  public_cache_ttl?: number;
 }
 
 interface CmsFieldRow {
@@ -72,6 +76,7 @@ interface CmsFieldRow {
   width: string | null;
   note: string | null;
   required: number;
+  validation?: string | null;
 }
 
 interface CmsRelationRow {
@@ -357,6 +362,7 @@ export async function introspectSchema(db: D1Database): Promise<SchemaSnapshot> 
         required: fieldOverride
           ? fieldOverride.required === 1
           : !colSchema.nullable && col.dflt_value === null && !isAutoIncrement,
+        validation: parseJsonObject(fieldOverride?.validation ?? null) as FieldValidation | null,
       };
     });
 
@@ -373,6 +379,9 @@ export async function introspectSchema(db: D1Database): Promise<SchemaSnapshot> 
       hidden: colMeta ? colMeta.hidden === 1 : obj.name.startsWith("_cms_"),
       singleton: colMeta ? colMeta.singleton === 1 : false,
       sort: colMeta?.sort ?? null,
+      publicWriteRateLimit: colMeta?.public_write_rate_limit ?? null,
+      requireTurnstile: colMeta ? colMeta.require_turnstile === 1 : false,
+      publicCacheTtl: colMeta?.public_cache_ttl ?? 0,
       fields,
       relations: tableRelations,
     };

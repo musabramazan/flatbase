@@ -4,6 +4,7 @@ import type {
   CreateFieldInput,
   FieldDisplayType,
   FieldInterfaceType,
+  FieldValidation,
   ForeignKeyInput,
   SchemaSnapshot,
   SupportedSqlType,
@@ -270,6 +271,28 @@ export async function bumpSchemaVersion(db: D1Database): Promise<void> {
   clearSchemaCache();
 }
 
+const baasSchemaColsCache = new WeakMap<D1Database, { fieldsValidation: boolean; collectionsBaas: boolean }>();
+
+async function checkBaasSchemaCols(db: D1Database) {
+  const cached = baasSchemaColsCache.get(db);
+  if (cached) return cached;
+  const [fInfo, cInfo] = await Promise.all([
+    db.prepare(`PRAGMA table_info(_cms_fields)`).all<{ name: string }>().catch(() => null),
+    db.prepare(`PRAGMA table_info(_cms_collections)`).all<{ name: string }>().catch(() => null),
+  ]);
+  const fCols = new Set((fInfo?.results ?? []).map((r) => r.name));
+  const cCols = new Set((cInfo?.results ?? []).map((r) => r.name));
+  const result = {
+    fieldsValidation: fCols.has("validation"),
+    collectionsBaas:
+      cCols.has("public_write_rate_limit") &&
+      cCols.has("require_turnstile") &&
+      cCols.has("public_cache_ttl"),
+  };
+  baasSchemaColsCache.set(db, result);
+  return result;
+}
+
 async function upsertFieldMeta(
   db: D1Database,
   collection: string,
@@ -280,6 +303,8 @@ async function upsertFieldMeta(
     note?: string | null;
     readonly?: boolean;
     hidden?: boolean;
+    required?: boolean;
+    validation?: FieldValidation | null;
   }
 ): Promise<void> {
   if (
@@ -287,7 +312,9 @@ async function upsertFieldMeta(
     meta.display === undefined &&
     meta.note === undefined &&
     meta.readonly === undefined &&
-    meta.hidden === undefined
+    meta.hidden === undefined &&
+    meta.required === undefined &&
+    meta.validation === undefined
   ) {
     return;
   }
@@ -302,6 +329,8 @@ async function upsertFieldMeta(
       note: string | null;
       readonly: number;
       hidden: number;
+      required: number;
+      validation?: string | null;
     }>();
 
   const id = existing?.id ?? crypto.randomUUID();
@@ -311,24 +340,55 @@ async function upsertFieldMeta(
   const nextReadonly =
     meta.readonly !== undefined ? (meta.readonly ? 1 : 0) : existing?.readonly ?? 0;
   const nextHidden = meta.hidden !== undefined ? (meta.hidden ? 1 : 0) : existing?.hidden ?? 0;
+  const nextRequired =
+    meta.required !== undefined ? (meta.required ? 1 : 0) : existing?.required ?? 0;
+  const nextValidation =
+    meta.validation !== undefined
+      ? meta.validation === null
+        ? null
+        : JSON.stringify(meta.validation)
+      : existing?.validation ?? null;
+
+  const { fieldsValidation } = await checkBaasSchemaCols(db);
 
   if (existing) {
-    await db
-      .prepare(
-        `UPDATE _cms_fields
-         SET interface = ?, display = ?, note = ?, readonly = ?, hidden = ?
-         WHERE id = ?`
-      )
-      .bind(nextInterface, nextDisplay, nextNote, nextReadonly, nextHidden, id)
-      .run();
+    if (fieldsValidation) {
+      await db
+        .prepare(
+          `UPDATE _cms_fields
+           SET interface = ?, display = ?, note = ?, readonly = ?, hidden = ?, required = ?, validation = ?
+           WHERE id = ?`
+        )
+        .bind(nextInterface, nextDisplay, nextNote, nextReadonly, nextHidden, nextRequired, nextValidation, id)
+        .run();
+    } else {
+      await db
+        .prepare(
+          `UPDATE _cms_fields
+           SET interface = ?, display = ?, note = ?, readonly = ?, hidden = ?, required = ?
+           WHERE id = ?`
+        )
+        .bind(nextInterface, nextDisplay, nextNote, nextReadonly, nextHidden, nextRequired, id)
+        .run();
+    }
   } else {
-    await db
-      .prepare(
-        `INSERT INTO _cms_fields (id, collection, field, interface, display, note, readonly, hidden)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(id, collection, field, nextInterface, nextDisplay, nextNote, nextReadonly, nextHidden)
-      .run();
+    if (fieldsValidation) {
+      await db
+        .prepare(
+          `INSERT INTO _cms_fields (id, collection, field, interface, display, note, readonly, hidden, required, validation)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(id, collection, field, nextInterface, nextDisplay, nextNote, nextReadonly, nextHidden, nextRequired, nextValidation)
+        .run();
+    } else {
+      await db
+        .prepare(
+          `INSERT INTO _cms_fields (id, collection, field, interface, display, note, readonly, hidden, required)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(id, collection, field, nextInterface, nextDisplay, nextNote, nextReadonly, nextHidden, nextRequired)
+        .run();
+    }
   }
 }
 
@@ -489,6 +549,8 @@ export async function createCollection(
         note: field.note,
         readonly: field.readonly,
         hidden: field.hidden,
+        required: field.required,
+        validation: field.validation,
       });
     }
   } catch (err) {
@@ -526,25 +588,59 @@ export async function updateCollectionMeta(
       hidden: number;
       singleton: number;
       sort: number | null;
+      public_write_rate_limit?: number | null;
+      require_turnstile?: number;
+      public_cache_ttl?: number;
     }>();
 
-  await db
-    .prepare(
-      `INSERT OR REPLACE INTO _cms_collections (collection, icon, note, display_template, hidden, singleton, sort)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind(
-      collectionName,
-      input.icon !== undefined ? input.icon : row?.icon ?? existing.icon,
-      input.note !== undefined ? input.note : row?.note ?? existing.note,
-      input.displayTemplate !== undefined
-        ? input.displayTemplate
-        : row?.display_template ?? existing.displayTemplate,
-      input.hidden !== undefined ? (input.hidden ? 1 : 0) : row?.hidden ?? 0,
-      input.singleton !== undefined ? (input.singleton ? 1 : 0) : row?.singleton ?? 0,
-      input.sort !== undefined ? input.sort : row?.sort ?? existing.sort
-    )
-    .run();
+  const { collectionsBaas } = await checkBaasSchemaCols(db);
+  if (collectionsBaas) {
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO _cms_collections
+           (collection, icon, note, display_template, hidden, singleton, sort, public_write_rate_limit, require_turnstile, public_cache_ttl)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        collectionName,
+        input.icon !== undefined ? input.icon : row?.icon ?? existing.icon,
+        input.note !== undefined ? input.note : row?.note ?? existing.note,
+        input.displayTemplate !== undefined
+          ? input.displayTemplate
+          : row?.display_template ?? existing.displayTemplate,
+        input.hidden !== undefined ? (input.hidden ? 1 : 0) : row?.hidden ?? 0,
+        input.singleton !== undefined ? (input.singleton ? 1 : 0) : row?.singleton ?? 0,
+        input.sort !== undefined ? input.sort : row?.sort ?? existing.sort,
+        input.publicWriteRateLimit !== undefined
+          ? input.publicWriteRateLimit
+          : row?.public_write_rate_limit ?? null,
+        input.requireTurnstile !== undefined
+          ? input.requireTurnstile
+            ? 1
+            : 0
+          : row?.require_turnstile ?? 0,
+        input.publicCacheTtl !== undefined ? input.publicCacheTtl : row?.public_cache_ttl ?? 0
+      )
+      .run();
+  } else {
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO _cms_collections (collection, icon, note, display_template, hidden, singleton, sort)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        collectionName,
+        input.icon !== undefined ? input.icon : row?.icon ?? existing.icon,
+        input.note !== undefined ? input.note : row?.note ?? existing.note,
+        input.displayTemplate !== undefined
+          ? input.displayTemplate
+          : row?.display_template ?? existing.displayTemplate,
+        input.hidden !== undefined ? (input.hidden ? 1 : 0) : row?.hidden ?? 0,
+        input.singleton !== undefined ? (input.singleton ? 1 : 0) : row?.singleton ?? 0,
+        input.sort !== undefined ? input.sort : row?.sort ?? existing.sort
+      )
+      .run();
+  }
 
   await bumpSchemaVersion(db);
   const nextSchema = await getSchema(db, { forceRefresh: true });
@@ -645,6 +741,8 @@ export async function addField(
     note: input.note,
     readonly: input.readonly,
     hidden: input.hidden,
+    required: input.required,
+    validation: input.validation,
   });
 
   await bumpSchemaVersion(db);
@@ -781,6 +879,8 @@ export async function updateField(
     note: input.note,
     readonly: input.readonly,
     hidden: input.hidden,
+    required: input.required,
+    validation: input.validation,
   });
 
   await bumpSchemaVersion(db);

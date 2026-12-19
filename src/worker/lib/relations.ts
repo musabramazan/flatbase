@@ -414,6 +414,138 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function validateFieldsForWrite(
+  collection: CollectionSchema,
+  payload: Record<string, unknown>,
+  mode: "create" | "update"
+): void {
+  const fieldMap = new Map<string, FieldMeta>(collection.fields.map((f) => [f.name, f]));
+
+  if (mode === "create") {
+    for (const field of collection.fields) {
+      if (!field.required || field.isAutoIncrement || field.defaultValue !== null) continue;
+      const val = payload[field.name];
+      if (val === undefined || val === null) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Field "${field.name}" is required on "${collection.collection}".`
+        );
+      }
+    }
+  }
+
+  for (const [key, rawVal] of Object.entries(payload)) {
+    const field = fieldMap.get(key);
+    const rules = field?.validation;
+    if (!field || !rules || rawVal === undefined || rawVal === null) continue;
+
+    if (rules.enum && rules.enum.length > 0) {
+      if (!rules.enum.includes(rawVal as string | number)) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Field "${field.name}" must be one of: ${rules.enum.join(", ")}.`
+        );
+      }
+    }
+
+    if (typeof rawVal === "string") {
+      if (rules.format === "email" && !EMAIL_RE.test(rawVal)) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Field "${field.name}" must be a valid email address.`
+        );
+      }
+      if (rules.format === "uuid" && !UUID_RE.test(rawVal)) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Field "${field.name}" must be a valid UUID.`
+        );
+      }
+      if (rules.format === "url") {
+        let ok = false;
+        try {
+          const parsed = new URL(rawVal);
+          ok = parsed.protocol === "http:" || parsed.protocol === "https:";
+        } catch {
+          ok = false;
+        }
+        if (!ok) {
+          throw new HttpError(
+            400,
+            "FAILED_VALIDATION",
+            `Field "${field.name}" must be a valid http(s) URL.`
+          );
+        }
+      }
+      if (rules.minLength !== undefined && rawVal.length < rules.minLength) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Field "${field.name}" must be at least ${rules.minLength} characters.`
+        );
+      }
+      if (rules.maxLength !== undefined && rawVal.length > rules.maxLength) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Field "${field.name}" must be at most ${rules.maxLength} characters.`
+        );
+      }
+      if (rules.pattern !== undefined && rules.pattern.length <= 200) {
+        let re: RegExp;
+        try {
+          re = new RegExp(rules.pattern);
+        } catch {
+          throw new HttpError(
+            400,
+            "FAILED_VALIDATION",
+            `Field "${field.name}" has an invalid validation pattern.`
+          );
+        }
+        if (!re.test(rawVal)) {
+          throw new HttpError(
+            400,
+            "FAILED_VALIDATION",
+            `Field "${field.name}" does not match the required pattern.`
+          );
+        }
+      }
+    }
+
+    if (rules.min !== undefined || rules.max !== undefined) {
+      const num = typeof rawVal === "number" ? rawVal : Number(rawVal);
+      if (!Number.isFinite(num)) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Field "${field.name}" must be a valid number.`
+        );
+      }
+      if (rules.min !== undefined && num < rules.min) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Field "${field.name}" must be >= ${rules.min}.`
+        );
+      }
+      if (rules.max !== undefined && num > rules.max) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Field "${field.name}" must be <= ${rules.max}.`
+        );
+      }
+    }
+  }
+}
+
 export async function insertItemWithRbac(
   db: D1Database,
   schema: SchemaSnapshot,
@@ -495,6 +627,9 @@ export async function insertItemWithRbac(
       `Payload failed access validation rules on "${collection.collection}".`
     );
   }
+
+  // Enforce field-level required & validation rules from _cms_fields
+  validateFieldsForWrite(collection, scalarBody, "create");
 
   const columns: string[] = [];
   const values: unknown[] = [];
@@ -651,6 +786,9 @@ export async function updateItemWithRbac(
       `Update payload failed access validation rules on "${collection.collection}".`
     );
   }
+
+  // Enforce field-level validation rules on present updated fields
+  validateFieldsForWrite(collection, scalarBody, "update");
 
   const fieldMap = new Map<string, FieldMeta>(collection.fields.map((f) => [f.name, f]));
   const assignments: string[] = [];

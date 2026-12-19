@@ -1,5 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
-import type { AuthUser } from "@shared/types";
+import type { ApiKeyType, AuthUser } from "@shared/types";
 import { resolveJwtSecret, sha256Hex, verifyJwt } from "../lib/crypto";
 import { HttpError } from "../lib/db";
 import { hasMultitenancy } from "../lib/tenants";
@@ -7,9 +7,60 @@ import { hasMultitenancy } from "../lib/tenants";
 export type AppVariables = {
   user: AuthUser | null;
   apiKeyScopes: string[] | null;
+  apiKeyType: ApiKeyType | null;
 };
 
 export type AppContext = Context<{ Bindings: Env; Variables: AppVariables }>;
+
+const COLLECTION_SCOPE_RE = /^([a-zA-Z_][a-zA-Z0-9_]*):(read|create|update|delete|\*)$/;
+const FORBIDDEN_SCOPE_COLLECTIONS = new Set(["_cms_secrets", "_cms_sessions", "_cms_env_secrets"]);
+
+export function isValidApiKeyScope(scope: string): boolean {
+  if (scope === "*" || scope === "read" || scope === "write" || scope === "files:upload_private") {
+    return true;
+  }
+  const match = COLLECTION_SCOPE_RE.exec(scope);
+  if (!match) return false;
+  return !FORBIDDEN_SCOPE_COLLECTIONS.has(match[1]!);
+}
+
+export function hasCollectionScope(
+  scopes: string[] | null,
+  collection: string,
+  action: "read" | "create" | "update" | "delete"
+): boolean {
+  if (!scopes) return true;
+  if (scopes.includes("*")) return true;
+  if (action === "read" && (scopes.includes("read") || scopes.includes("write"))) return true;
+  if (action !== "read" && scopes.includes("write")) return true;
+  if (scopes.includes(`${collection}:*`) || scopes.includes(`${collection}:${action}`)) return true;
+  return false;
+}
+
+function parseJsonStringArray(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+const baasApiKeyColumnsCache = new WeakMap<D1Database, boolean>();
+
+export async function hasBaasApiKeyColumns(db: D1Database): Promise<boolean> {
+  const cached = baasApiKeyColumnsCache.get(db);
+  if (cached !== undefined) return cached;
+  const rows = await db
+    .prepare(`PRAGMA table_info(_cms_api_keys)`)
+    .all<{ name: string }>()
+    .catch(() => null);
+  const cols = new Set((rows?.results ?? []).map((r) => r.name));
+  const enabled = cols.has("key_type") && cols.has("tenant_id") && cols.has("allowed_origins");
+  baasApiKeyColumnsCache.set(db, enabled);
+  return enabled;
+}
 
 interface DbUserRow {
   id: string;
@@ -70,12 +121,104 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
   next
 ) => {
   const authHeader = c.req.header("Authorization");
+  const publishableHeader = c.req.header("X-Yunus-Key")?.trim();
   let user: AuthUser | null = null;
   let apiKeyScopes: string[] | null = null;
+  let apiKeyType: ApiKeyType | null = null;
 
+  let token: string | null = null;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    const token = authHeader.slice(7).trim();
-    if (token.length > 0) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer.length > 0) token = bearer;
+  } else if (publishableHeader && publishableHeader.startsWith("yun_pk_")) {
+    token = publishableHeader;
+  }
+
+  if (token) {
+    if (token.startsWith("yun_pk_")) {
+      const hasBaasCols = await hasBaasApiKeyColumns(c.env.DB);
+      if (hasBaasCols) {
+        const tokenHash = await sha256Hex(token);
+        const mt = await hasMultitenancy(c.env.DB);
+        const pkSql = mt
+          ? `SELECT k.id AS key_id, k.scopes, k.tenant_id, k.allowed_origins, k.expires_at, k.revoked_at,
+                    t.id AS resolved_tenant_id, t.slug AS tenant_slug, t.status AS tenant_status
+             FROM _cms_api_keys k
+             LEFT JOIN _cms_tenants t ON t.id = k.tenant_id
+             WHERE k.key_hash = ? AND k.key_type = 'publishable'`
+          : `SELECT k.id AS key_id, k.scopes, k.tenant_id, k.allowed_origins, k.expires_at, k.revoked_at
+             FROM _cms_api_keys k
+             WHERE k.key_hash = ? AND k.key_type = 'publishable'`;
+
+        const keyRow = await c.env.DB.prepare(pkSql)
+          .bind(tokenHash)
+          .first<{
+            key_id: string;
+            scopes: string;
+            tenant_id: string | null;
+            allowed_origins: string | null;
+            expires_at: string | null;
+            revoked_at: string | null;
+            resolved_tenant_id?: string | null;
+            tenant_slug?: string | null;
+            tenant_status?: "active" | "suspended" | null;
+          }>();
+
+        const notRevoked = Boolean(keyRow && !keyRow.revoked_at);
+        const notExpired = Boolean(
+          keyRow && (!keyRow.expires_at || new Date(keyRow.expires_at).getTime() > Date.now())
+        );
+        const tenantValid = !keyRow?.tenant_id || !mt || Boolean(keyRow.resolved_tenant_id);
+
+        if (keyRow && notRevoked && notExpired && tenantValid) {
+          if (keyRow.tenant_status === "suspended") {
+            throw new HttpError(
+              403,
+              "TENANT_SUSPENDED",
+              "This tenant workspace is currently suspended."
+            );
+          }
+
+          const allowedOrigins = parseJsonStringArray(keyRow.allowed_origins);
+          const reqOrigin = c.req.header("Origin")?.trim();
+          if (allowedOrigins.length > 0 && reqOrigin && !allowedOrigins.includes(reqOrigin)) {
+            throw new HttpError(
+              403,
+              "ORIGIN_NOT_ALLOWED",
+              "Request origin is not permitted for this publishable key."
+            );
+          }
+
+          user = {
+            id: `pk:${keyRow.key_id}`,
+            email: "",
+            first_name: null,
+            last_name: null,
+            role_id: "public",
+            role_name: "Public",
+            admin_access: false,
+            status: "active",
+            tenant_id: keyRow.tenant_id ?? null,
+            tenant_slug: keyRow.tenant_slug ?? null,
+            tenant_status: keyRow.tenant_status ?? null,
+          };
+          apiKeyScopes = parseJsonStringArray(keyRow.scopes);
+          apiKeyType = "publishable";
+
+          const touchTask = c.env.DB.prepare(
+            `UPDATE _cms_api_keys SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`
+          )
+            .bind(keyRow.key_id)
+            .run()
+            .catch(() => {});
+          try {
+            c.executionCtx.waitUntil(touchTask);
+          } catch {
+            void touchTask;
+          }
+        }
+      }
+    } else {
       const secret = await resolveJwtSecret(c.env);
       const claims = await verifyJwt<{ sub?: string }>(token, secret);
       if (claims?.sub) {
@@ -118,6 +261,7 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
 
         if (keyRow && notRevoked && notExpired && keyRow.status === "active") {
           user = toAuthUser(keyRow);
+          apiKeyType = "secret";
           try {
             const parsed = JSON.parse(keyRow.scopes);
             apiKeyScopes = Array.isArray(parsed)
@@ -177,6 +321,31 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
 
   c.set("user", user);
   c.set("apiKeyScopes", apiKeyScopes);
+  c.set("apiKeyType", apiKeyType);
+
+  // Publishable keys are restricted strictly to public data/asset/realtime endpoints
+  // (plus POST /api/files when explicitly granted files:upload_private)
+  if (apiKeyType === "publishable") {
+    const path = c.req.path;
+    const method = c.req.method.toUpperCase();
+    const isPrivateFileUpload =
+      method === "POST" &&
+      path === "/api/files" &&
+      Boolean(apiKeyScopes?.includes("files:upload_private"));
+    const isAllowedPublishablePath =
+      isPrivateFileUpload ||
+      path.startsWith("/api/items/") ||
+      path.startsWith("/api/assets/") ||
+      path.startsWith("/api/realtime/") ||
+      path === "/api/health";
+    if (!isAllowedPublishablePath) {
+      throw new HttpError(
+        403,
+        "INSUFFICIENT_SCOPE",
+        "Publishable keys can only access permitted items, assets, realtime, or private upload endpoints."
+      );
+    }
+  }
 
   // Enforce scoped API key restrictions before route handlers execute
   if (apiKeyScopes && !apiKeyScopes.includes("*")) {
@@ -186,18 +355,50 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
     const isRealtimeTicket = method === "POST" && path === "/api/realtime/ticket";
     const isMcpRpc = method === "POST" && path === "/api/mcp";
 
-    if (!isReadMethod && !isRealtimeTicket && !isMcpRpc) {
-      const canWrite = apiKeyScopes.includes("write");
-      const isDataWritePath =
-        path.startsWith("/api/items/") ||
-        path.startsWith("/api/files") ||
-        path.startsWith("/api/bookmarks");
-      if (!canWrite || !isDataWritePath) {
+    if (path.startsWith("/api/items/")) {
+      const rawCollection = path.slice("/api/items/".length).split("/")[0] ?? "";
+      const collection = decodeURIComponent(rawCollection);
+      const action: "read" | "create" | "update" | "delete" =
+        method === "GET" || method === "HEAD" || method === "OPTIONS"
+          ? "read"
+          : method === "POST"
+            ? "create"
+            : method === "DELETE"
+              ? "delete"
+              : "update";
+      if (!collection || !hasCollectionScope(apiKeyScopes, collection, action)) {
         throw new HttpError(
           403,
           "INSUFFICIENT_SCOPE",
-          "This API key does not have permission for this operation."
+          `This API key does not have "${collection}:${action}" scope.`
         );
+      }
+    } else if (!isRealtimeTicket && !isMcpRpc) {
+      if (isReadMethod) {
+        const canGlobalRead = apiKeyScopes.includes("read") || apiKeyScopes.includes("write");
+        const isPublicHealthOrAsset = path === "/api/health" || path.startsWith("/api/assets/");
+        if (!canGlobalRead && !isPublicHealthOrAsset) {
+          throw new HttpError(
+            403,
+            "INSUFFICIENT_SCOPE",
+            "This API key does not have permission for this read endpoint."
+          );
+        }
+      } else {
+        const isPrivateUploadAllowed =
+          method === "POST" &&
+          path === "/api/files" &&
+          apiKeyScopes.includes("files:upload_private");
+        const canWrite = apiKeyScopes.includes("write");
+        const isDataWritePath =
+          path.startsWith("/api/files") || path.startsWith("/api/bookmarks");
+        if (!isPrivateUploadAllowed && (!canWrite || !isDataWritePath)) {
+          throw new HttpError(
+            403,
+            "INSUFFICIENT_SCOPE",
+            "This API key does not have permission for this operation."
+          );
+        }
       }
     }
   }
@@ -211,6 +412,13 @@ export const requireAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVaria
 ) => {
   if (!c.get("user")) {
     throw new HttpError(401, "INVALID_CREDENTIALS", "Authentication required.");
+  }
+  if (c.get("apiKeyType") === "publishable") {
+    throw new HttpError(
+      403,
+      "INSUFFICIENT_SCOPE",
+      "Publishable keys cannot access authenticated user endpoints."
+    );
   }
   await next();
 };

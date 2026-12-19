@@ -11,16 +11,21 @@ import {
   Link2,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-vue-next";
 import type { FieldMeta, PortableSchemaSnapshot } from "@shared/types";
-import { apiFetch, apiFetchText } from "@/lib/api";
+import { apiFetch, apiFetchText, ApiError } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 import { useSchemaStore } from "@/stores/schema";
 import Badge from "@/components/ui/Badge.vue";
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import Dialog from "@/components/ui/Dialog.vue";
+import Input from "@/components/ui/Input.vue";
+import Label from "@/components/ui/Label.vue";
+import Sheet from "@/components/ui/Sheet.vue";
+import Switch from "@/components/ui/Switch.vue";
 import SchemaErd from "@/components/SchemaErd.vue";
 import CreateCollectionDrawer from "@/components/CreateCollectionDrawer.vue";
 import FieldEditorDrawer from "@/components/FieldEditorDrawer.vue";
@@ -58,6 +63,53 @@ watch(
 const createCollectionOpen = ref(false);
 const fieldDrawerOpen = ref(false);
 const editingField = ref<FieldMeta | null>(null);
+const colSettingsOpen = ref(false);
+const savingColSettings = ref(false);
+const colSettingsError = ref<string | null>(null);
+const colRateLimitInput = ref("");
+const colRequireTurnstile = ref(false);
+const colPublicCacheTtl = ref("0");
+
+function openCollectionSettings() {
+  if (!selectedCollection.value || selectedCollection.value.isSystem) return;
+  colSettingsError.value = null;
+  colRateLimitInput.value =
+    selectedCollection.value.publicWriteRateLimit != null
+      ? String(selectedCollection.value.publicWriteRateLimit)
+      : "";
+  colRequireTurnstile.value = Boolean(selectedCollection.value.requireTurnstile);
+  colPublicCacheTtl.value = String(selectedCollection.value.publicCacheTtl ?? 0);
+  colSettingsOpen.value = true;
+}
+
+async function saveCollectionSettings() {
+  if (!selectedCollection.value || savingColSettings.value) return;
+  savingColSettings.value = true;
+  colSettingsError.value = null;
+  try {
+    const rateLimit = colRateLimitInput.value.trim()
+      ? Number.parseInt(colRateLimitInput.value, 10)
+      : null;
+    const cacheTtl = Number.parseInt(colPublicCacheTtl.value || "0", 10);
+    await apiFetch(`/api/collections/${encodeURIComponent(selectedCollection.value.collection)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        publicWriteRateLimit: rateLimit && Number.isFinite(rateLimit) ? rateLimit : null,
+        requireTurnstile: colRequireTurnstile.value,
+        publicCacheTtl: Number.isFinite(cacheTtl) && cacheTtl >= 0 ? cacheTtl : 0,
+      }),
+    });
+    await schemaStore.fetchSchema(true);
+    colSettingsOpen.value = false;
+  } catch (err) {
+    colSettingsError.value =
+      err instanceof ApiError || err instanceof Error
+        ? err.message
+        : "Failed to save collection settings.";
+  } finally {
+    savingColSettings.value = false;
+  }
+}
 const dropTableTarget = ref<string | null>(null);
 const droppingTable = ref(false);
 const lastExecutedSql = ref<string[]>([]);
@@ -331,6 +383,16 @@ function downloadCodegen() {
             </h2>
             <Badge v-if="selectedCollection.isSystem" variant="neutral">System</Badge>
             <Badge v-else variant="accent">{{ selectedCollection.type }}</Badge>
+            <Badge v-if="selectedCollection.requireTurnstile" variant="outline" class="text-[10px]">
+              Turnstile
+            </Badge>
+            <Badge
+              v-if="(selectedCollection.publicCacheTtl ?? 0) > 0"
+              variant="positive"
+              class="font-mono text-[10px]"
+            >
+              Cache {{ selectedCollection.publicCacheTtl }}s
+            </Badge>
             <span class="tabular-nums text-xs text-faint">
               {{ selectedCollection.rowCount ?? 0 }} rows
             </span>
@@ -345,6 +407,15 @@ function downloadCodegen() {
               <span>Open in Content</span>
               <ArrowRight class="h-3 w-3" />
             </RouterLink>
+            <Button
+              v-if="isAdmin && !selectedCollection.isSystem"
+              variant="outline"
+              size="sm"
+              @click="openCollectionSettings"
+            >
+              <SlidersHorizontal class="h-3.5 w-3.5" />
+              <span>Public API</span>
+            </Button>
             <Button
               v-if="isAdmin && !selectedCollection.isSystem"
               variant="outline"
@@ -523,6 +594,69 @@ function downloadCodegen() {
       :field="editingField"
       @saved="handleFieldSaved"
     />
+
+    <Sheet
+      :open="colSettingsOpen"
+      :title="`Public API & Caching · ${selectedCollection?.collection ?? ''}`"
+      description="Configure public write rate limits, Cloudflare Turnstile bot protection, and opt-in public read caching."
+      @update:open="(val) => (colSettingsOpen = val)"
+    >
+      <form id="collection-public-settings-form" class="space-y-4" @submit.prevent="saveCollectionSettings">
+        <div
+          v-if="colSettingsError"
+          class="rounded-[6px] border border-negative-border bg-negative-bg px-3 py-2 text-xs text-negative-ink"
+        >
+          {{ colSettingsError }}
+        </div>
+
+        <div class="space-y-1.5">
+          <Label>Public write rate limit (requests per 10m per IP)</Label>
+          <Input
+            v-model="colRateLimitInput"
+            type="number"
+            min="1"
+            max="10000"
+            placeholder="30 (default)"
+          />
+          <p class="text-[11px] text-faint">
+            Applied to unauthenticated and publishable-key POST requests.
+          </p>
+        </div>
+
+        <div class="flex items-center justify-between rounded-[6px] border border-line bg-subtle px-3 py-2.5">
+          <div>
+            <p class="text-xs font-medium text-ink">Require Cloudflare Turnstile</p>
+            <p class="text-[11px] text-faint">
+              Requires X-Turnstile-Token on public writes when TURNSTILE_SECRET_KEY is configured.
+            </p>
+          </div>
+          <Switch v-model="colRequireTurnstile" />
+        </div>
+
+        <div class="space-y-1.5">
+          <Label>Public read cache TTL (seconds)</Label>
+          <Input
+            v-model="colPublicCacheTtl"
+            type="number"
+            min="0"
+            max="86400"
+            placeholder="0 (no-store)"
+          />
+          <p class="text-[11px] text-faint">
+            0 disables caching (no-store). Positive values emit Cache-Control, weak ETag, and 304 responses for public/publishable reads.
+          </p>
+        </div>
+      </form>
+
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <Button variant="outline" @click="colSettingsOpen = false">Cancel</Button>
+          <Button type="submit" form="collection-public-settings-form" :disabled="savingColSettings">
+            {{ savingColSettings ? "Saving..." : "Save Settings" }}
+          </Button>
+        </div>
+      </template>
+    </Sheet>
 
     <Dialog
       :open="Boolean(dropTableTarget)"

@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import type { CollectionSchema, FilterRule } from "@shared/types";
 import { logActivity } from "../lib/activity";
+import { sha256Hex } from "../lib/crypto";
+import { enforceRateLimit, getClientIp } from "../lib/rate-limit";
 import { recordRevision } from "../lib/revisions";
 import { dispatchRealtime } from "../lib/realtime";
 import { dispatchFlows } from "../lib/flows";
@@ -24,9 +26,83 @@ import {
 } from "../lib/relations";
 import { getSchema, quoteIdent } from "../lib/schema";
 import { applyAutoTenantFilter } from "../lib/tenants";
-import { type AppVariables } from "../middleware/auth";
+import { type AppContext, type AppVariables } from "../middleware/auth";
 
 export const itemRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+
+async function verifyTurnstileToken(
+  c: AppContext,
+  secretKey: string
+): Promise<void> {
+  const token = c.req.header("X-Turnstile-Token")?.trim();
+  if (!token) {
+    throw new HttpError(
+      403,
+      "BOT_VERIFICATION_FAILED",
+      "Bot verification token (X-Turnstile-Token) is required."
+    );
+  }
+
+  const form = new URLSearchParams();
+  form.set("secret", secretKey);
+  form.set("response", token);
+  const ip = getClientIp(c);
+  if (ip && ip !== "local") {
+    form.set("remoteip", ip);
+  }
+
+  let ok = false;
+  try {
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (res.ok) {
+      const data = (await res.json().catch(() => null)) as { success?: boolean } | null;
+      ok = Boolean(data?.success);
+    }
+  } catch {
+    ok = false;
+  }
+
+  if (!ok) {
+    throw new HttpError(403, "BOT_VERIFICATION_FAILED", "Turnstile verification failed.");
+  }
+}
+
+async function respondMaybeCached(
+  c: AppContext,
+  collection: CollectionSchema,
+  payload: unknown
+): Promise<Response> {
+  const ttl = collection.publicCacheTtl ?? 0;
+  const isPublicOrPublishable = !c.get("user") || c.get("apiKeyType") === "publishable";
+  if (ttl <= 0 || !isPublicOrPublishable) {
+    return c.json(payload);
+  }
+
+  const jsonText = JSON.stringify(payload);
+  const hash = await sha256Hex(jsonText);
+  const etag = `W/"${hash.slice(0, 24)}"`;
+  const headers = new Headers({
+    "Cache-Control": `public, max-age=${ttl}, stale-while-revalidate=${ttl * 2}`,
+    ETag: etag,
+    Vary: "Origin, Authorization, X-Yunus-Key",
+  });
+
+  const ifNoneMatch = c.req.header("If-None-Match")?.trim();
+  if (ifNoneMatch) {
+    const candidates = ifNoneMatch.split(",").map((s) => s.trim());
+    if (candidates.includes("*") || candidates.includes(etag)) {
+      return new Response(null, { status: 304, headers });
+    }
+  }
+
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  return new Response(jsonText, { status: 200, headers });
+}
 
 function requirePrimaryKey(collection: CollectionSchema): string {
   if (!collection.primaryKey) {
@@ -279,7 +355,7 @@ itemRoutes.get("/:collection", async (c) => {
     0
   );
 
-  return c.json({
+  return respondMaybeCached(c, collection, {
     data,
     meta: {
       total_count: totalCount,
@@ -332,7 +408,7 @@ itemRoutes.get("/:collection/:id", async (c) => {
     0
   );
 
-  return c.json({ data: hydrated[0] });
+  return respondMaybeCached(c, collection, { data: hydrated[0] });
 });
 
 itemRoutes.post("/:collection", async (c) => {
@@ -340,6 +416,23 @@ itemRoutes.post("/:collection", async (c) => {
   const schema = await getSchema(c.env.DB);
   const collection = assertCollection(schema, collectionName);
   const ctx: QueryContext = { user: c.get("user"), nowIso: new Date().toISOString() };
+
+  const isPublicOrPublishable = !ctx.user || c.get("apiKeyType") === "publishable";
+  if (isPublicOrPublishable) {
+    enforceRateLimit(c, {
+      namespace: "items:public_write",
+      keySuffix: collection.collection,
+      max: collection.publicWriteRateLimit ?? 30,
+      windowMs: 10 * 60_000,
+    });
+
+    const turnstileSecret = (
+      c.env as unknown as Record<string, string | undefined>
+    ).TURNSTILE_SECRET_KEY?.trim();
+    if (collection.requireTurnstile && turnstileSecret) {
+      await verifyTurnstileToken(c, turnstileSecret);
+    }
+  }
 
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body || typeof body !== "object" || Array.isArray(body)) {

@@ -29,7 +29,7 @@ import { getSchema, quoteIdent } from "../lib/schema";
 import { applyAutoTenantFilter } from "../lib/tenants";
 import { assertValidWebhookUrl, dispatchWebhooks } from "../lib/webhooks";
 import { previewMigration, runMigration } from "./migrate";
-import { requireAuth, type AppContext, type AppVariables } from "../middleware/auth";
+import { hasCollectionScope, requireAuth, type AppContext, type AppVariables } from "../middleware/auth";
 
 export const mcpRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -510,10 +510,31 @@ mcpRoutes.post("/", async (c) => {
       );
     }
     if (!def.readOnly && !canWriteWithScopes(scopes)) {
-      return c.json(
-        jsonRpcError(id, -32003, "This API key is read-only and cannot invoke write tools."),
-        403
-      );
+      const targetCol = typeof args.collection === "string" ? args.collection : "";
+      const actionMap: Record<string, "create" | "update" | "delete" | undefined> = {
+        create_item: "create",
+        update_item: "update",
+        delete_item: "delete",
+      };
+      const mappedAction = actionMap[toolName];
+      if (!mappedAction || !targetCol || !hasCollectionScope(scopes, targetCol, mappedAction)) {
+        return c.json(
+          jsonRpcError(id, -32003, "This API key does not have write scope for this tool."),
+          403
+        );
+      }
+    }
+    if (def.readOnly && scopes && !scopes.includes("*")) {
+      const readColTools = new Set(["describe_collection", "query_items", "get_item", "aggregate_items"]);
+      if (readColTools.has(toolName)) {
+        const targetCol = typeof args.collection === "string" ? args.collection : "";
+        if (!targetCol || !hasCollectionScope(scopes, targetCol, "read")) {
+          return c.json(
+            jsonRpcError(id, -32003, `This API key does not have "${targetCol}:read" scope.`),
+            403
+          );
+        }
+      }
     }
 
     try {

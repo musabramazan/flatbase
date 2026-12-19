@@ -37,6 +37,16 @@ export interface FieldChoice {
   value: string;
 }
 
+export interface FieldValidation {
+  format?: "email" | "url" | "uuid";
+  minLength?: number;
+  maxLength?: number;
+  min?: number;
+  max?: number;
+  pattern?: string;
+  enum?: Array<string | number>;
+}
+
 export interface ColumnSchema {
   name: string;
   sqlType: string;
@@ -61,6 +71,7 @@ export interface FieldMeta extends ColumnSchema {
   width: "full" | "half";
   note: string | null;
   required: boolean;
+  validation?: FieldValidation | null;
 }
 
 export interface RelationSchema {
@@ -85,6 +96,9 @@ export interface CollectionSchema {
   hidden: boolean;
   singleton: boolean;
   sort: number | null;
+  publicWriteRateLimit?: number | null;
+  requireTurnstile?: boolean;
+  publicCacheTtl?: number;
   rowCount?: number;
   fields: FieldMeta[];
   relations: RelationSchema[];
@@ -269,6 +283,8 @@ export interface CreateFieldInput {
   note?: string | null;
   readonly?: boolean;
   hidden?: boolean;
+  required?: boolean;
+  validation?: FieldValidation | null;
 }
 
 export interface UpdateFieldInput {
@@ -285,6 +301,8 @@ export interface UpdateFieldInput {
   note?: string | null;
   readonly?: boolean;
   hidden?: boolean;
+  required?: boolean;
+  validation?: FieldValidation | null;
 }
 
 export interface CreateCollectionInput {
@@ -305,6 +323,9 @@ export interface UpdateCollectionInput {
   hidden?: boolean;
   singleton?: boolean;
   sort?: number | null;
+  publicWriteRateLimit?: number | null;
+  requireTurnstile?: boolean;
+  publicCacheTtl?: number;
 }
 
 export interface PortableFieldSnapshot {
@@ -403,6 +424,7 @@ export type WebhookMethod = "POST" | "PUT" | "PATCH";
 
 export interface CmsWebhook {
   id: string;
+  tenant_id?: string | null;
   name: string;
   url: string;
   method: WebhookMethod;
@@ -411,6 +433,17 @@ export interface CmsWebhook {
   actions: WebhookAction[];
   headers: Record<string, string>;
   has_secret: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ApiKeyType = "secret" | "publishable";
+
+export interface CmsEnvSecret {
+  id: string;
+  tenant_id: string | null;
+  name: string;
+  created_by: string | null;
   created_at: string;
   updated_at: string;
 }

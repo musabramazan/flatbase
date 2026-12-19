@@ -4,6 +4,7 @@ import type { CmsFile, CmsFolder } from "@shared/types";
 import { logActivity } from "../lib/activity";
 import { resolveJwtSecret, signJwt, verifyJwt } from "../lib/crypto";
 import { escapeLike } from "../lib/query";
+import { enforceRateLimit } from "../lib/rate-limit";
 import { createR2PresignedPutUrl, getR2PresignConfig } from "../lib/r2-presign";
 import { hasMultitenancy } from "../lib/tenants";
 import { dispatchWebhooks } from "../lib/webhooks";
@@ -13,6 +14,7 @@ import { type AppVariables, requireAdmin, requireAuth } from "../middleware/auth
 export const fileRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB multipart buffer limit
+const MAX_PUBLISHABLE_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB limit for publishable uploads
 const MAX_PRESIGN_BYTES = 250 * 1024 * 1024; // 250 MB direct/streamed upload limit
 const ACTIVE_CONTENT_TYPES = new Set([
   "text/html",
@@ -22,6 +24,16 @@ const ACTIVE_CONTENT_TYPES = new Set([
   "application/javascript",
   "text/xml",
   "application/xml",
+]);
+const ACTIVE_FILE_EXTENSIONS = new Set([
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".svg",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".xml",
 ]);
 
 interface RawFileRow {
@@ -503,15 +515,37 @@ fileRoutes.get("/files/:id", requireAuth, async (c) => {
   return c.json({ data: serializeFileRow(row) });
 });
 
-fileRoutes.post("/files", requireAuth, async (c) => {
+fileRoutes.post("/files", async (c) => {
+  const uploader = c.get("user");
+  if (!uploader) {
+    throw new HttpError(401, "INVALID_CREDENTIALS", "Authentication required.");
+  }
+  const isPublishableUpload = c.get("apiKeyType") === "publishable";
+  if (isPublishableUpload) {
+    if (!c.get("apiKeyScopes")?.includes("files:upload_private")) {
+      throw new HttpError(
+        403,
+        "INSUFFICIENT_SCOPE",
+        'Publishable key requires "files:upload_private" scope to upload files.'
+      );
+    }
+    enforceRateLimit(c, {
+      namespace: "files:public_upload",
+      keySuffix: uploader.tenant_id ?? "global",
+      max: 15,
+      windowMs: 10 * 60_000,
+    });
+  }
+
+  const maxAllowedBytes = isPublishableUpload ? MAX_PUBLISHABLE_UPLOAD_BYTES : MAX_UPLOAD_BYTES;
   const rawContentLength = c.req.header("Content-Length");
   if (rawContentLength) {
     const parsedLen = Number.parseInt(rawContentLength, 10);
-    if (Number.isFinite(parsedLen) && parsedLen > MAX_UPLOAD_BYTES + 1024 * 1024) {
+    if (Number.isFinite(parsedLen) && parsedLen > maxAllowedBytes + 1024 * 1024) {
       throw new HttpError(
         400,
         "FILE_TOO_LARGE",
-        `Request exceeds maximum allowed upload size of ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB.`
+        `Request exceeds maximum allowed upload size of ${maxAllowedBytes / (1024 * 1024)} MB.`
       );
     }
   }
@@ -529,11 +563,11 @@ fileRoutes.post("/files", requireAuth, async (c) => {
   if (uploadedFile.size <= 0) {
     throw new HttpError(400, "INVALID_PAYLOAD", "Uploaded file cannot be empty.");
   }
-  if (uploadedFile.size > MAX_UPLOAD_BYTES) {
+  if (uploadedFile.size > maxAllowedBytes) {
     throw new HttpError(
       400,
       "FILE_TOO_LARGE",
-      `File exceeds maximum allowed size of ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB.`
+      `File exceeds maximum allowed size of ${maxAllowedBytes / (1024 * 1024)} MB.`
     );
   }
 
@@ -541,6 +575,19 @@ fileRoutes.post("/files", requireAuth, async (c) => {
   const safeName = sanitizeFilename(uploadedFile.name || "upload.bin");
   const storageKey = `${id}/${safeName}`;
   const contentType = uploadedFile.type || "application/octet-stream";
+
+  if (isPublishableUpload) {
+    const mimeBase = contentType.split(";")[0]!.trim().toLowerCase();
+    const dotIdx = safeName.lastIndexOf(".");
+    const ext = dotIdx >= 0 ? safeName.slice(dotIdx).toLowerCase() : "";
+    if (ACTIVE_CONTENT_TYPES.has(mimeBase) || ACTIVE_FILE_EXTENSIONS.has(ext)) {
+      throw new HttpError(
+        400,
+        "UNSUPPORTED_MEDIA_TYPE",
+        `File type "${mimeBase}" is not allowed for publishable uploads.`
+      );
+    }
+  }
 
   const rawTitle = formData.get("title");
   const title =
@@ -552,7 +599,10 @@ fileRoutes.post("/files", requireAuth, async (c) => {
       : null;
   const rawFolder = formData.get("folder");
   const folder =
-    typeof rawFolder === "string" && rawFolder.trim() && rawFolder.trim() !== "root"
+    !isPublishableUpload &&
+    typeof rawFolder === "string" &&
+    rawFolder.trim() &&
+    rawFolder.trim() !== "root"
       ? rawFolder.trim()
       : null;
   const tags = parseFormTags(formData.get("tags"));
@@ -581,9 +631,13 @@ fileRoutes.post("/files", requireAuth, async (c) => {
   });
 
   const rawVisibility = formData.get("visibility");
-  const visibility = rawVisibility === "private" ? "private" : "public";
+  const visibility = isPublishableUpload
+    ? "private"
+    : rawVisibility === "private"
+      ? "private"
+      : "public";
   const mt = await hasMultitenancy(c.env.DB);
-  const uploader = c.get("user");
+  const uploadedBy = isPublishableUpload ? null : uploader.id;
 
   try {
     if (mt) {
@@ -602,8 +656,8 @@ fileRoutes.post("/files", requireAuth, async (c) => {
           folder,
           description,
           JSON.stringify(tags),
-          uploader?.id ?? null,
-          uploader?.tenant_id ?? null,
+          uploadedBy,
+          uploader.tenant_id ?? null,
           visibility
         )
         .run();
@@ -623,7 +677,7 @@ fileRoutes.post("/files", requireAuth, async (c) => {
           folder,
           description,
           JSON.stringify(tags),
-          uploader?.id ?? null
+          uploadedBy
         )
         .run();
     }
@@ -641,7 +695,7 @@ fileRoutes.post("/files", requireAuth, async (c) => {
     action: "upload",
     collection: "_cms_files",
     item: id,
-    user: c.get("user"),
+    user: isPublishableUpload ? null : uploader,
     payload: {
       filename: safeName,
       type: contentType,
@@ -653,9 +707,24 @@ fileRoutes.post("/files", requireAuth, async (c) => {
     action: "upload",
     collection: "_cms_files",
     item: id,
-    user: c.get("user"),
+    user: uploader,
     payload: serialized,
   });
+
+  if (isPublishableUpload) {
+    return c.json(
+      {
+        data: {
+          id: serialized.id,
+          filename_download: serialized.filename_download,
+          type: serialized.type,
+          filesize: serialized.filesize,
+          visibility: "private",
+        },
+      },
+      201
+    );
+  }
 
   return c.json({ data: serialized }, 201);
 });
@@ -792,7 +861,7 @@ fileRoutes.get("/assets/:id", async (c) => {
     }
     if (!authorized) {
       const user = c.get("user");
-      if (user) {
+      if (user && c.get("apiKeyType") !== "publishable") {
         if (user.admin_access) {
           authorized = true;
         } else if (row.tenant_id && user.tenant_id === row.tenant_id) {

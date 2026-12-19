@@ -8,9 +8,23 @@ import {
   type RawFlowRow,
 } from "../lib/flows";
 import { assertValidWebhookUrl } from "../lib/webhooks";
+import { hasMultitenancy } from "../lib/tenants";
 import { requireAdmin, type AppVariables } from "../middleware/auth";
 
 export const flowRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+
+const flowTenantColCache = new WeakMap<D1Database, boolean>();
+async function hasFlowTenantColumn(db: D1Database): Promise<boolean> {
+  const cached = flowTenantColCache.get(db);
+  if (cached !== undefined) return cached;
+  const rows = await db
+    .prepare(`PRAGMA table_info(_cms_flows)`)
+    .all<{ name: string }>()
+    .catch(() => null);
+  const enabled = (rows?.results ?? []).some((r) => r.name === "tenant_id");
+  flowTenantColCache.set(db, enabled);
+  return enabled;
+}
 
 const operationSchema = z.discriminatedUnion("type", [
   z.object({
@@ -57,6 +71,7 @@ const triggerConfigSchema = z.object({
 const createFlowSchema = z.object({
   name: z.string().trim().min(1).max(100),
   description: z.string().trim().max(300).nullable().optional(),
+  tenant_id: z.string().trim().min(1).max(120).nullable().optional(),
   status: z.enum(["active", "inactive"]).default("active"),
   trigger_type: z.enum(["event", "schedule", "manual"]),
   trigger_config: triggerConfigSchema.default({}),
@@ -76,13 +91,37 @@ function validateOperations(ops: FlowOperation[]) {
 flowRoutes.use("*", requireAdmin);
 
 flowRoutes.get("/", async (c) => {
-  const rows = await c.env.DB.prepare(
-    `SELECT f.*,
-            (SELECT COUNT(*) FROM _cms_flow_runs r WHERE r.flow_id = f.id) AS run_count,
-            (SELECT status FROM _cms_flow_runs r WHERE r.flow_id = f.id ORDER BY r.created_at DESC LIMIT 1) AS last_status
-     FROM _cms_flows f
-     ORDER BY f.created_at DESC`
-  ).all<RawFlowRow & { run_count: number; last_status: string | null }>();
+  const tenantFilter = c.req.query("tenant_id");
+  const hasTenantCol = await hasFlowTenantColumn(c.env.DB);
+  let stmt;
+  if (hasTenantCol && tenantFilter === "__global__") {
+    stmt = c.env.DB.prepare(
+      `SELECT f.*,
+              (SELECT COUNT(*) FROM _cms_flow_runs r WHERE r.flow_id = f.id) AS run_count,
+              (SELECT status FROM _cms_flow_runs r WHERE r.flow_id = f.id ORDER BY r.created_at DESC LIMIT 1) AS last_status
+       FROM _cms_flows f
+       WHERE f.tenant_id IS NULL
+       ORDER BY f.created_at DESC`
+    );
+  } else if (hasTenantCol && tenantFilter) {
+    stmt = c.env.DB.prepare(
+      `SELECT f.*,
+              (SELECT COUNT(*) FROM _cms_flow_runs r WHERE r.flow_id = f.id) AS run_count,
+              (SELECT status FROM _cms_flow_runs r WHERE r.flow_id = f.id ORDER BY r.created_at DESC LIMIT 1) AS last_status
+       FROM _cms_flows f
+       WHERE f.tenant_id = ?
+       ORDER BY f.created_at DESC`
+    ).bind(tenantFilter);
+  } else {
+    stmt = c.env.DB.prepare(
+      `SELECT f.*,
+              (SELECT COUNT(*) FROM _cms_flow_runs r WHERE r.flow_id = f.id) AS run_count,
+              (SELECT status FROM _cms_flow_runs r WHERE r.flow_id = f.id ORDER BY r.created_at DESC LIMIT 1) AS last_status
+       FROM _cms_flows f
+       ORDER BY f.created_at DESC`
+    );
+  }
+  const rows = await stmt.all<RawFlowRow & { run_count: number; last_status: string | null }>();
 
   return c.json({
     data: (rows.results ?? []).map((row) => ({
@@ -102,21 +141,50 @@ flowRoutes.post("/", async (c) => {
 
   validateOperations(parsed.data.operations);
 
+  const tenantId = parsed.data.tenant_id ?? null;
+  if (tenantId && (await hasMultitenancy(c.env.DB))) {
+    const exists = await c.env.DB.prepare(`SELECT id FROM _cms_tenants WHERE id = ?`)
+      .bind(tenantId)
+      .first<{ id: string }>();
+    if (!exists) {
+      throw new HttpError(404, "TENANT_NOT_FOUND", `Tenant "${tenantId}" not found.`);
+    }
+  }
+
   const id = crypto.randomUUID();
-  await c.env.DB.prepare(
-    `INSERT INTO _cms_flows (id, name, description, status, trigger_type, trigger_config, operations)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      id,
-      parsed.data.name,
-      parsed.data.description ?? null,
-      parsed.data.status,
-      parsed.data.trigger_type,
-      JSON.stringify(parsed.data.trigger_config),
-      JSON.stringify(parsed.data.operations)
+  const hasTenantCol = await hasFlowTenantColumn(c.env.DB);
+  if (hasTenantCol) {
+    await c.env.DB.prepare(
+      `INSERT INTO _cms_flows (id, tenant_id, name, description, status, trigger_type, trigger_config, operations)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run();
+      .bind(
+        id,
+        tenantId,
+        parsed.data.name,
+        parsed.data.description ?? null,
+        parsed.data.status,
+        parsed.data.trigger_type,
+        JSON.stringify(parsed.data.trigger_config),
+        JSON.stringify(parsed.data.operations)
+      )
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      `INSERT INTO _cms_flows (id, name, description, status, trigger_type, trigger_config, operations)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        id,
+        parsed.data.name,
+        parsed.data.description ?? null,
+        parsed.data.status,
+        parsed.data.trigger_type,
+        JSON.stringify(parsed.data.trigger_config),
+        JSON.stringify(parsed.data.operations)
+      )
+      .run();
+  }
 
   const created = await c.env.DB.prepare(`SELECT * FROM _cms_flows WHERE id = ?`)
     .bind(id)
@@ -148,27 +216,59 @@ flowRoutes.patch("/:id", async (c) => {
   const nextName = parsed.data.name ?? current.name;
   const nextDesc =
     parsed.data.description !== undefined ? parsed.data.description : current.description;
+  const nextTenantId =
+    parsed.data.tenant_id !== undefined ? parsed.data.tenant_id : current.tenant_id;
   const nextStatus = parsed.data.status ?? current.status;
   const nextTriggerType = parsed.data.trigger_type ?? current.trigger_type;
   const nextTriggerConfig = parsed.data.trigger_config ?? current.trigger_config;
   const nextOps = parsed.data.operations ?? current.operations;
 
-  await c.env.DB.prepare(
-    `UPDATE _cms_flows
-     SET name = ?, description = ?, status = ?, trigger_type = ?, trigger_config = ?, operations = ?,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-     WHERE id = ?`
-  )
-    .bind(
-      nextName,
-      nextDesc,
-      nextStatus,
-      nextTriggerType,
-      JSON.stringify(nextTriggerConfig),
-      JSON.stringify(nextOps),
-      id
+  if (nextTenantId && (await hasMultitenancy(c.env.DB))) {
+    const exists = await c.env.DB.prepare(`SELECT id FROM _cms_tenants WHERE id = ?`)
+      .bind(nextTenantId)
+      .first<{ id: string }>();
+    if (!exists) {
+      throw new HttpError(404, "TENANT_NOT_FOUND", `Tenant "${nextTenantId}" not found.`);
+    }
+  }
+
+  const hasTenantCol = await hasFlowTenantColumn(c.env.DB);
+  if (hasTenantCol) {
+    await c.env.DB.prepare(
+      `UPDATE _cms_flows
+       SET tenant_id = ?, name = ?, description = ?, status = ?, trigger_type = ?, trigger_config = ?, operations = ?,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ?`
     )
-    .run();
+      .bind(
+        nextTenantId ?? null,
+        nextName,
+        nextDesc,
+        nextStatus,
+        nextTriggerType,
+        JSON.stringify(nextTriggerConfig),
+        JSON.stringify(nextOps),
+        id
+      )
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      `UPDATE _cms_flows
+       SET name = ?, description = ?, status = ?, trigger_type = ?, trigger_config = ?, operations = ?,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ?`
+    )
+      .bind(
+        nextName,
+        nextDesc,
+        nextStatus,
+        nextTriggerType,
+        JSON.stringify(nextTriggerConfig),
+        JSON.stringify(nextOps),
+        id
+      )
+      .run();
+  }
 
   const updated = await c.env.DB.prepare(`SELECT * FROM _cms_flows WHERE id = ?`)
     .bind(id)

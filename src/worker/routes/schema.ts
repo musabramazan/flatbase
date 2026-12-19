@@ -67,6 +67,30 @@ const foreignKeySchema = z.object({
   onDelete: z.enum(["CASCADE", "SET NULL", "RESTRICT", "NO ACTION"]).optional(),
 });
 
+const fieldValidationSchema = z
+  .object({
+    format: z.enum(["email", "url", "uuid"]).optional(),
+    minLength: z.number().int().min(0).max(100_000).optional(),
+    maxLength: z.number().int().min(0).max(100_000).optional(),
+    min: z.number().finite().optional(),
+    max: z.number().finite().optional(),
+    pattern: z
+      .string()
+      .min(1)
+      .max(200)
+      .refine((pat) => {
+        try {
+          new RegExp(pat);
+          return true;
+        } catch {
+          return false;
+        }
+      }, "Invalid regular expression pattern.")
+      .optional(),
+    enum: z.array(z.union([z.string(), z.number()])).min(1).max(200).optional(),
+  })
+  .strict();
+
 const createFieldSchema = z.object({
   field: z.string().trim().min(1).max(64),
   sqlType: z.enum(["TEXT", "INTEGER", "REAL", "BOOLEAN"]),
@@ -80,6 +104,8 @@ const createFieldSchema = z.object({
   note: z.string().max(500).nullable().optional(),
   readonly: z.boolean().optional(),
   hidden: z.boolean().optional(),
+  required: z.boolean().optional(),
+  validation: fieldValidationSchema.nullable().optional(),
 });
 
 const updateFieldSchema = z.object({
@@ -96,6 +122,8 @@ const updateFieldSchema = z.object({
   note: z.string().max(500).nullable().optional(),
   readonly: z.boolean().optional(),
   hidden: z.boolean().optional(),
+  required: z.boolean().optional(),
+  validation: fieldValidationSchema.nullable().optional(),
 });
 
 const createCollectionSchema = z.object({
@@ -116,6 +144,9 @@ const updateCollectionSchema = z.object({
   hidden: z.boolean().optional(),
   singleton: z.boolean().optional(),
   sort: z.number().int().nullable().optional(),
+  publicWriteRateLimit: z.number().int().min(1).max(10_000).nullable().optional(),
+  requireTurnstile: z.boolean().optional(),
+  publicCacheTtl: z.number().int().min(0).max(86_400).optional(),
 });
 
 function projectCollectionFields(

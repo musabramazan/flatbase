@@ -9,6 +9,7 @@ import {
   Trash2,
   Workflow,
 } from "lucide-vue-next";
+import type { CmsTenant } from "@shared/types";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useSchemaStore } from "@/stores/schema";
 import Alert from "@/components/ui/Alert.vue";
@@ -25,6 +26,7 @@ import Textarea from "@/components/ui/Textarea.vue";
 
 interface FlowRecord {
   id: string;
+  tenant_id?: string | null;
   name: string;
   description: string | null;
   status: "active" | "inactive";
@@ -61,8 +63,15 @@ interface FlowRunRecord {
 const schemaStore = useSchemaStore();
 
 const flows = ref<FlowRecord[]>([]);
+const tenants = ref<CmsTenant[]>([]);
 const loading = ref(false);
 const error = ref<string | null>(null);
+
+const tenantNameMap = computed(() => {
+  const m = new Map<string, string>();
+  for (const t of tenants.value) m.set(t.id, t.name);
+  return m;
+});
 
 const sheetOpen = ref(false);
 const editingId = ref<string | null>(null);
@@ -72,6 +81,7 @@ const sheetError = ref<string | null>(null);
 const form = reactive({
   name: "",
   description: "",
+  tenant_id: "__global__",
   status: true,
   trigger_type: "event" as "event" | "schedule" | "manual",
   collection: "*",
@@ -121,8 +131,18 @@ async function fetchFlows() {
   }
 }
 
+async function fetchTenants() {
+  try {
+    const res = await apiFetch<{ data: CmsTenant[] }>("/api/tenants");
+    tenants.value = res.data;
+  } catch {
+    tenants.value = [];
+  }
+}
+
 onMounted(() => {
   void fetchFlows();
+  void fetchTenants();
 });
 
 function openCreate() {
@@ -130,6 +150,7 @@ function openCreate() {
   sheetError.value = null;
   form.name = "";
   form.description = "";
+  form.tenant_id = "__global__";
   form.status = true;
   form.trigger_type = "event";
   form.collection = schemaStore.userCollections.value[0]?.collection ?? "*";
@@ -156,6 +177,7 @@ function openEdit(flow: FlowRecord) {
   sheetError.value = null;
   form.name = flow.name;
   form.description = flow.description ?? "";
+  form.tenant_id = flow.tenant_id ?? "__global__";
   form.status = flow.status === "active";
   form.trigger_type = flow.trigger_type;
   form.collection = flow.trigger_config.collections?.[0] ?? "*";
@@ -245,6 +267,7 @@ async function handleSave() {
     const payload = {
       name: form.name.trim(),
       description: form.description.trim() || null,
+      tenant_id: form.tenant_id === "__global__" ? null : form.tenant_id,
       status: form.status ? "active" : "inactive",
       trigger_type: form.trigger_type,
       trigger_config,
@@ -399,7 +422,12 @@ async function confirmDelete() {
               class="group h-11 transition-colors hover:bg-subtle"
             >
               <td class="px-3">
-                <p class="font-medium text-ink">{{ flow.name }}</p>
+                <div class="flex items-center gap-1.5">
+                  <p class="font-medium text-ink">{{ flow.name }}</p>
+                  <Badge v-if="flow.tenant_id" variant="neutral" class="text-[10px]">
+                    {{ tenantNameMap.get(flow.tenant_id) ?? flow.tenant_id.slice(0, 8) }}
+                  </Badge>
+                </div>
                 <p v-if="flow.description" class="truncate text-[11px] text-faint">
                   {{ flow.description }}
                 </p>
@@ -510,6 +538,21 @@ async function confirmDelete() {
         <div class="space-y-1.5">
           <Label>Description</Label>
           <Input v-model="form.description" placeholder="Optional note" />
+        </div>
+
+        <div v-if="tenants.length > 0" class="space-y-1.5">
+          <Label>Tenant Scope</Label>
+          <Select
+            :model-value="form.tenant_id"
+            :options="[
+              { label: 'Global (all tenants)', value: '__global__' },
+              ...tenants.map((t) => ({ label: `Tenant: ${t.name}`, value: t.id })),
+            ]"
+            @update:model-value="(val) => val && (form.tenant_id = val)"
+          />
+          <p class="text-[11px] text-faint">
+            Tenant-scoped flows only fire on that tenant's events and use only that tenant's secrets.
+          </p>
         </div>
 
         <div class="grid grid-cols-2 gap-3">

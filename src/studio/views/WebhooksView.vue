@@ -12,7 +12,7 @@ import {
   Webhook,
   XCircle,
 } from "lucide-vue-next";
-import type { CmsWebhook, CmsWebhookDelivery, WebhookAction, WebhookMethod } from "@shared/types";
+import type { CmsTenant, CmsWebhook, CmsWebhookDelivery, WebhookAction, WebhookMethod } from "@shared/types";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useSchemaStore } from "@/stores/schema";
 import Badge from "@/components/ui/Badge.vue";
@@ -32,8 +32,15 @@ const schemaStore = useSchemaStore();
 const ALL_ACTIONS: WebhookAction[] = ["create", "update", "delete", "upload", "ddl"];
 
 const webhooks = ref<CmsWebhook[]>([]);
+const tenants = ref<CmsTenant[]>([]);
 const loading = ref(false);
 const error = ref<string | null>(null);
+
+const tenantNameMap = computed(() => {
+  const m = new Map<string, string>();
+  for (const t of tenants.value) m.set(t.id, t.name);
+  return m;
+});
 
 const testingId = ref<string | null>(null);
 const lastPingById = reactive<Record<string, CmsWebhookDelivery | undefined>>({});
@@ -47,6 +54,7 @@ const formError = ref<string | null>(null);
 
 const form = reactive({
   name: "",
+  tenant_id: "__global__",
   url: "",
   method: "POST" as WebhookMethod,
   active: true,
@@ -81,14 +89,25 @@ async function fetchWebhooks() {
   }
 }
 
+async function fetchTenants() {
+  try {
+    const res = await apiFetch<{ data: CmsTenant[] }>("/api/tenants");
+    tenants.value = res.data;
+  } catch {
+    tenants.value = [];
+  }
+}
+
 onMounted(() => {
   fetchWebhooks();
+  void fetchTenants();
 });
 
 function openCreate() {
   editingId.value = null;
   formError.value = null;
   form.name = "";
+  form.tenant_id = "__global__";
   form.url = "";
   form.method = "POST";
   form.active = true;
@@ -104,6 +123,7 @@ function openEdit(hook: CmsWebhook) {
   editingId.value = hook.id;
   formError.value = null;
   form.name = hook.name;
+  form.tenant_id = hook.tenant_id ?? "__global__";
   form.url = hook.url;
   form.method = hook.method;
   form.active = hook.status === "active";
@@ -173,6 +193,7 @@ async function saveWebhook() {
   try {
     const payload: Record<string, unknown> = {
       name: form.name.trim(),
+      tenant_id: form.tenant_id === "__global__" ? null : form.tenant_id,
       url: form.url.trim(),
       method: form.method,
       status: form.active ? "active" : "inactive",
@@ -329,6 +350,9 @@ async function openDeliveries(hook: CmsWebhook) {
                 @update:model-value="(val) => toggleWebhookStatus(hook, val)"
               />
               <h2 class="text-[15px] font-semibold text-ink">{{ hook.name }}</h2>
+              <Badge v-if="hook.tenant_id" variant="neutral" class="text-[10px]">
+                {{ tenantNameMap.get(hook.tenant_id) ?? hook.tenant_id.slice(0, 8) }}
+              </Badge>
               <Badge :variant="hook.status === 'active' ? 'positive' : 'neutral'" class="text-[10px]">
                 {{ hook.status }}
               </Badge>
@@ -423,6 +447,18 @@ async function openDeliveries(hook: CmsWebhook) {
         <div class="space-y-1.5">
           <Label>Name</Label>
           <Input v-model="form.name" placeholder="e.g. Rebuild Astro Frontend" required />
+        </div>
+
+        <div v-if="tenants.length > 0" class="space-y-1.5">
+          <Label>Tenant Scope</Label>
+          <Select
+            :model-value="form.tenant_id"
+            :options="[
+              { label: 'Global (all tenants)', value: '__global__' },
+              ...tenants.map((t) => ({ label: `Tenant: ${t.name}`, value: t.id })),
+            ]"
+            @update:model-value="(val) => val && (form.tenant_id = val)"
+          />
         </div>
 
         <div class="grid grid-cols-[110px_1fr] gap-2">

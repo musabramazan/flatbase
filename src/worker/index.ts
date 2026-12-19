@@ -19,6 +19,7 @@ import { flowRoutes } from "./routes/flows";
 import { mcpRoutes } from "./routes/mcp";
 import { tenantRoutes } from "./routes/tenants";
 import { migrateRoutes } from "./routes/migrate";
+import { secretRoutes } from "./routes/secrets";
 import { runScheduledFlows } from "./lib/flows";
 import { RealtimeHub } from "./durable-objects/RealtimeHub";
 import { generateOpenApiSpec } from "./lib/openapi";
@@ -74,16 +75,31 @@ app.use("/api/*", async (c, next) => {
     const matches = isWildcard || entries.includes(origin);
 
     if (matches) {
+      const appendVary = (target: Headers, token: string) => {
+        const existing = target.get("Vary");
+        if (!existing) {
+          target.set("Vary", token);
+          return;
+        }
+        const parts = existing.split(",").map((p) => p.trim());
+        if (!parts.some((p) => p.toLowerCase() === token.toLowerCase())) {
+          target.set("Vary", [...parts, token].join(", "));
+        }
+      };
+
       const setCorsHeaders = (target: Headers) => {
         if (isWildcard) {
           target.set("Access-Control-Allow-Origin", "*");
         } else {
           target.set("Access-Control-Allow-Origin", origin);
           target.set("Access-Control-Allow-Credentials", "true");
-          target.set("Vary", "Origin");
+          appendVary(target, "Origin");
         }
         target.set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-        target.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+        target.set(
+          "Access-Control-Allow-Headers",
+          "Authorization, Content-Type, X-Yunus-Key, X-Turnstile-Token"
+        );
         target.set("Access-Control-Max-Age", "86400");
       };
 
@@ -178,6 +194,7 @@ app.route("/api/flows", flowRoutes);
 app.route("/api/mcp", mcpRoutes);
 app.route("/api/tenants", tenantRoutes);
 app.route("/api/migrate", migrateRoutes);
+app.route("/api/secrets", secretRoutes);
 app.route("/api/sql", sqlRoutes);
 app.route("/api/items", itemRoutes);
 
