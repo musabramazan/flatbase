@@ -326,7 +326,13 @@ export async function introspectSchema(db: D1Database): Promise<SchemaSnapshot> 
       const choices = checkChoices.get(col.name);
       const isPrimaryKey = col.pk > 0;
       const isAutoIncrement = isPrimaryKey && hasAutoIncrement(obj.sql, col.name);
-      const dataType = inferDataType(col.name, col.type || "", choices);
+      const fieldOverride = fieldMetaMap.get(`${obj.name}.${col.name}`);
+      let dataType = inferDataType(col.name, col.type || "", choices);
+      if (fieldOverride?.interface === "json") {
+        dataType = "json";
+      } else if (fieldOverride?.interface === "boolean") {
+        dataType = "boolean";
+      }
 
       const colSchema: ColumnSchema = {
         name: col.name,
@@ -340,7 +346,6 @@ export async function introspectSchema(db: D1Database): Promise<SchemaSnapshot> 
         choices,
       };
 
-      const fieldOverride = fieldMetaMap.get(`${obj.name}.${col.name}`);
       const isSystemTimestamp = col.name === "created_at" || col.name === "updated_at";
       const options = parseJsonObject(fieldOverride?.options ?? null) ??
         (choices ? { choices } : null);

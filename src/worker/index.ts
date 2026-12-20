@@ -21,6 +21,7 @@ import { mcpRoutes } from "./routes/mcp";
 import { tenantRoutes } from "./routes/tenants";
 import { migrateRoutes } from "./routes/migrate";
 import { secretRoutes } from "./routes/secrets";
+import { batchRoutes } from "./routes/batch";
 import { runScheduledFlows } from "./lib/flows";
 import { RealtimeHub } from "./durable-objects/RealtimeHub";
 import { generateOpenApiSpec } from "./lib/openapi";
@@ -99,8 +100,9 @@ app.use("/api/*", async (c, next) => {
         target.set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
         target.set(
           "Access-Control-Allow-Headers",
-          "Authorization, Content-Type, X-Yunus-Key, X-Turnstile-Token"
+          "Authorization, Content-Type, X-Yunus-Key, X-Turnstile-Token, If-Match, If-None-Match"
         );
+        target.set("Access-Control-Expose-Headers", "ETag");
         target.set("Access-Control-Max-Age", "86400");
       };
 
@@ -199,6 +201,7 @@ app.route("/api/migrate", migrateRoutes);
 app.route("/api/secrets", secretRoutes);
 app.route("/api/sql", sqlRoutes);
 app.route("/api/items", itemRoutes);
+app.route("/api", batchRoutes);
 
 app.notFound((c) => {
   if (c.req.path.startsWith("/api/")) {
@@ -228,7 +231,7 @@ app.onError((err, c) => {
           },
         ],
       },
-      err.status as 400 | 401 | 403 | 404 | 409 | 426 | 429 | 500 | 503
+      err.status as 400 | 401 | 403 | 404 | 409 | 412 | 426 | 429 | 500 | 503
     );
   }
 

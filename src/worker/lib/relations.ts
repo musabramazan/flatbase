@@ -7,6 +7,7 @@ import {
   assertFields,
   coerceFieldValue,
   HttpError,
+  hydrateFieldValue,
   mapSqliteError,
 } from "./db";
 import {
@@ -218,11 +219,12 @@ export async function hydrateRows(
     allowedFields
   );
 
-  // Start with permitted output scalar columns
+  // Start with permitted output scalar columns, hydrating booleans & JSON
+  const fieldMap = new Map<string, FieldMeta>(collection.fields.map((f) => [f.name, f]));
   const hydrated: Record<string, unknown>[] = rows.map((row) => {
     const out: Record<string, unknown> = {};
     for (const col of outputCols) {
-      out[col] = row[col] ?? null;
+      out[col] = hydrateFieldValue(fieldMap.get(col), row[col]);
     }
     return out;
   });
@@ -615,6 +617,21 @@ export async function insertItemWithRbac(
     }
   }
 
+  // Auto-generate UUID primary key when PK is a non-autoincrement string and omitted
+  if (collection.primaryKey) {
+    const pkField = collection.fields.find((f) => f.name === collection.primaryKey);
+    if (
+      pkField &&
+      !pkField.isAutoIncrement &&
+      (pkField.dataType === "string" || pkField.dataType === "text") &&
+      (scalarBody[pkField.name] === undefined ||
+        scalarBody[pkField.name] === null ||
+        scalarBody[pkField.name] === "")
+    ) {
+      scalarBody[pkField.name] = crypto.randomUUID();
+    }
+  }
+
   // Enforce automatic tenant_id stamping / anti-spoofing before validation & insert
   const enforcedScalarBody = enforceTenantPayload(collection, ctx.user, scalarBody, "create");
   Object.assign(scalarBody, enforcedScalarBody);
@@ -967,4 +984,273 @@ async function applyNestedO2M(
         .run();
     }
   }
+}
+
+export interface PreparedBatchOp {
+  statement: D1PreparedStatement;
+  sql: string;
+  writtenBody: Record<string, unknown>;
+}
+
+/**
+ * Prepares a scalar INSERT statement with full RBAC, UUID auto-generation,
+ * tenant isolation, presets, validation, and type coercion — suitable for
+ * atomic D1 DB.batch() execution.
+ */
+export async function prepareScalarInsertWithRbac(
+  db: D1Database,
+  collection: CollectionSchema,
+  rawBody: Record<string, unknown>,
+  ctx: QueryContext
+): Promise<PreparedBatchOp> {
+  if (collection.type === "view") {
+    throw new HttpError(400, "READONLY_COLLECTION", `View "${collection.collection}" is read-only.`);
+  }
+
+  const perm = await assertPermission(db, ctx.user, collection.collection, "create");
+  const allowedSet = getAllowedFieldSet(collection, perm.fields);
+  const scalarBody: Record<string, unknown> = {};
+
+  for (const [key, val] of Object.entries(rawBody)) {
+    const field = collection.fields.find((f) => f.name === key);
+    if (!field) {
+      throw new HttpError(
+        400,
+        "INVALID_FIELD",
+        `Field "${key}" does not exist on collection "${collection.collection}" (nested relational writes are not supported in atomic batch ops).`
+      );
+    }
+    if (!allowedSet.has(key)) {
+      throw new HttpError(403, "FORBIDDEN", `You do not have permission to set field "${key}".`);
+    }
+    if (field.isAutoIncrement && (val === null || val === undefined || val === "")) {
+      continue;
+    }
+    scalarBody[key] = val;
+  }
+
+  if (perm.presets) {
+    const resolvedPresets = resolveDynamicValue(perm.presets, ctx) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(resolvedPresets)) {
+      if (collection.fields.some((f) => f.name === k)) {
+        scalarBody[k] = v;
+      }
+    }
+  }
+
+  if (collection.primaryKey) {
+    const pkField = collection.fields.find((f) => f.name === collection.primaryKey);
+    if (
+      pkField &&
+      !pkField.isAutoIncrement &&
+      (pkField.dataType === "string" || pkField.dataType === "text") &&
+      (scalarBody[pkField.name] === undefined ||
+        scalarBody[pkField.name] === null ||
+        scalarBody[pkField.name] === "")
+    ) {
+      scalarBody[pkField.name] = crypto.randomUUID();
+    }
+  }
+
+  const enforcedScalarBody = enforceTenantPayload(collection, ctx.user, scalarBody, "create");
+  Object.assign(scalarBody, enforcedScalarBody);
+
+  if (perm.validation && !evaluateFilterRule(perm.validation, scalarBody, ctx)) {
+    throw new HttpError(
+      400,
+      "FAILED_VALIDATION",
+      `Payload failed access validation rules on "${collection.collection}".`
+    );
+  }
+
+  validateFieldsForWrite(collection, scalarBody, "create");
+
+  const columns: string[] = [];
+  const values: unknown[] = [];
+  const fieldMap = new Map<string, FieldMeta>(collection.fields.map((f) => [f.name, f]));
+
+  for (const [key, rawVal] of Object.entries(scalarBody)) {
+    const field = fieldMap.get(key);
+    if (!field) continue;
+    const coerced = coerceFieldValue(field, rawVal);
+    if (coerced === undefined) continue;
+    columns.push(quoteIdent(field.name));
+    values.push(coerced);
+  }
+
+  const qTable = quoteIdent(collection.collection);
+  const sql =
+    columns.length > 0
+      ? `INSERT INTO ${qTable} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")}) RETURNING *`
+      : `INSERT INTO ${qTable} DEFAULT VALUES RETURNING *`;
+
+  return {
+    statement: db.prepare(sql).bind(...values),
+    sql,
+    writtenBody: scalarBody,
+  };
+}
+
+/**
+ * Prepares a scalar UPDATE statement with full RBAC, row-filter & tenant verification,
+ * presets, validation, and type coercion — suitable for atomic D1 DB.batch() execution.
+ */
+export async function prepareScalarUpdateWithRbac(
+  db: D1Database,
+  schema: SchemaSnapshot,
+  collection: CollectionSchema,
+  pkValue: string | number,
+  rawBody: Record<string, unknown>,
+  ctx: QueryContext
+): Promise<PreparedBatchOp> {
+  if (collection.type === "view") {
+    throw new HttpError(400, "READONLY_COLLECTION", `View "${collection.collection}" is read-only.`);
+  }
+  if (!collection.primaryKey) {
+    throw new HttpError(
+      400,
+      "MISSING_PRIMARY_KEY",
+      `Collection "${collection.collection}" has no primary key.`
+    );
+  }
+
+  const perm = await assertPermission(db, ctx.user, collection.collection, "update");
+  const allowedSet = getAllowedFieldSet(collection, perm.fields);
+  const pkName = collection.primaryKey;
+
+  enforceTenantPayload(collection, ctx.user, rawBody, "update");
+
+  const effectiveFilter = applyAutoTenantFilter(collection, ctx.user, perm.filter);
+  const policyWhere = compileFilter(schema, collection, effectiveFilter, ctx, "t0");
+  const checkSql = policyWhere.sql
+    ? `SELECT * FROM ${quoteIdent(collection.collection)} AS "t0" WHERE "t0".${quoteIdent(pkName)} = ? AND (${policyWhere.sql})`
+    : `SELECT * FROM ${quoteIdent(collection.collection)} AS "t0" WHERE "t0".${quoteIdent(pkName)} = ?`;
+  const existingRow = await db
+    .prepare(checkSql)
+    .bind(pkValue, ...policyWhere.bindings)
+    .first<Record<string, unknown>>();
+
+  if (!existingRow) {
+    throw new HttpError(
+      404,
+      "ITEM_NOT_FOUND",
+      `Item "${String(pkValue)}" not found in "${collection.collection}".`
+    );
+  }
+
+  const scalarBody: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(rawBody)) {
+    const field = collection.fields.find((f) => f.name === key);
+    if (!field) {
+      throw new HttpError(
+        400,
+        "INVALID_FIELD",
+        `Field "${key}" does not exist on collection "${collection.collection}".`
+      );
+    }
+    if (field.isPrimaryKey) continue;
+    if (!allowedSet.has(key)) {
+      throw new HttpError(403, "FORBIDDEN", `You do not have permission to update field "${key}".`);
+    }
+    scalarBody[key] = val;
+  }
+
+  if (perm.presets) {
+    const resolvedPresets = resolveDynamicValue(perm.presets, ctx) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(resolvedPresets)) {
+      if (collection.fields.some((f) => f.name === k)) {
+        scalarBody[k] = v;
+      }
+    }
+  }
+
+  const mergedForValidation = { ...existingRow, ...scalarBody };
+  if (perm.validation && !evaluateFilterRule(perm.validation, mergedForValidation, ctx)) {
+    throw new HttpError(
+      400,
+      "FAILED_VALIDATION",
+      `Update payload failed access validation rules on "${collection.collection}".`
+    );
+  }
+
+  validateFieldsForWrite(collection, scalarBody, "update");
+
+  const fieldMap = new Map<string, FieldMeta>(collection.fields.map((f) => [f.name, f]));
+  const assignments: string[] = [];
+  const values: unknown[] = [];
+
+  for (const [key, rawVal] of Object.entries(scalarBody)) {
+    const field = fieldMap.get(key);
+    if (!field || field.isPrimaryKey) continue;
+    const coerced = coerceFieldValue(field, rawVal);
+    if (coerced === undefined) continue;
+    assignments.push(`${quoteIdent(field.name)} = ?`);
+    values.push(coerced);
+  }
+
+  if (assignments.length === 0) {
+    throw new HttpError(400, "INVALID_PAYLOAD", "No updatable fields provided.");
+  }
+
+  const hasUpdatedAt =
+    fieldMap.has("updated_at") && !Object.prototype.hasOwnProperty.call(scalarBody, "updated_at");
+  if (hasUpdatedAt) {
+    assignments.push(`${quoteIdent("updated_at")} = datetime('now')`);
+  }
+
+  const sql = `UPDATE ${quoteIdent(collection.collection)} SET ${assignments.join(", ")} WHERE ${quoteIdent(pkName)} = ? RETURNING *`;
+  return {
+    statement: db.prepare(sql).bind(...values, pkValue),
+    sql,
+    writtenBody: scalarBody,
+  };
+}
+
+/**
+ * Prepares a DELETE statement with full RBAC & automatic tenant isolation
+ * — suitable for atomic D1 DB.batch() execution.
+ */
+export async function prepareDeleteWithRbac(
+  db: D1Database,
+  schema: SchemaSnapshot,
+  collection: CollectionSchema,
+  pkValue: string | number,
+  ctx: QueryContext
+): Promise<D1PreparedStatement> {
+  if (collection.type === "view") {
+    throw new HttpError(400, "READONLY_COLLECTION", `View "${collection.collection}" is read-only.`);
+  }
+  if (!collection.primaryKey) {
+    throw new HttpError(
+      400,
+      "MISSING_PRIMARY_KEY",
+      `Collection "${collection.collection}" has no primary key.`
+    );
+  }
+
+  const perm = await assertPermission(db, ctx.user, collection.collection, "delete");
+  const pkName = collection.primaryKey;
+  const effectiveFilter = applyAutoTenantFilter(collection, ctx.user, perm.filter);
+  const policyWhere = compileFilter(schema, collection, effectiveFilter, ctx, collection.collection);
+
+  const checkWhere = policyWhere.sql
+    ? `${quoteIdent(pkName)} = ? AND (${policyWhere.sql})`
+    : `${quoteIdent(pkName)} = ?`;
+
+  const existing = await db
+    .prepare(`SELECT 1 AS ok FROM ${quoteIdent(collection.collection)} WHERE ${checkWhere}`)
+    .bind(pkValue, ...policyWhere.bindings)
+    .first<{ ok: number }>();
+
+  if (!existing) {
+    throw new HttpError(
+      404,
+      "ITEM_NOT_FOUND",
+      `Item "${String(pkValue)}" not found in "${collection.collection}".`
+    );
+  }
+
+  return db
+    .prepare(`DELETE FROM ${quoteIdent(collection.collection)} WHERE ${checkWhere}`)
+    .bind(pkValue, ...policyWhere.bindings);
 }

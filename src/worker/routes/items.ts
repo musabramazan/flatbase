@@ -7,7 +7,7 @@ import { recordRevision } from "../lib/revisions";
 import { dispatchRealtime } from "../lib/realtime";
 import { dispatchFlows } from "../lib/flows";
 import { dispatchWebhooks } from "../lib/webhooks";
-import { assertCollection, assertFields, HttpError } from "../lib/db";
+import { assertCollection, assertFields, HttpError, hydrateRecordScalars, mapSqliteError } from "../lib/db";
 import {
   compileFilter,
   compileUserFilterWithRbac,
@@ -22,6 +22,7 @@ import {
   hydrateRows,
   insertItemWithRbac,
   parseFieldsParam,
+  prepareScalarInsertWithRbac,
   updateItemWithRbac,
 } from "../lib/relations";
 import { getSchema, quoteIdent } from "../lib/schema";
@@ -72,20 +73,45 @@ async function verifyTurnstileToken(
   }
 }
 
+async function computeRowEtag(rawRow: Record<string, unknown>): Promise<string> {
+  const sortedKeys = Object.keys(rawRow).sort();
+  const canonical: Record<string, unknown> = {};
+  for (const k of sortedKeys) {
+    canonical[k] = rawRow[k];
+  }
+  const hash = await sha256Hex(JSON.stringify(canonical));
+  return `W/"${hash.slice(0, 24)}"`;
+}
+
+function normalizeEtagValue(tag: string): string {
+  return tag.trim().replace(/^W\//i, "").trim();
+}
+
+function etagMatchesHeader(ifMatchHeader: string, currentEtag: string): boolean {
+  const target = normalizeEtagValue(currentEtag);
+  return ifMatchHeader
+    .split(",")
+    .map((s) => s.trim())
+    .some((candidate) => candidate === "*" || normalizeEtagValue(candidate) === target);
+}
+
 async function respondMaybeCached(
   c: AppContext,
   collection: CollectionSchema,
-  payload: unknown
+  payload: unknown,
+  fixedEtag?: string
 ): Promise<Response> {
   const ttl = collection.publicCacheTtl ?? 0;
   const isPublicOrPublishable = !c.get("user") || c.get("apiKeyType") === "publishable";
   if (ttl <= 0 || !isPublicOrPublishable) {
+    if (fixedEtag) {
+      c.header("ETag", fixedEtag);
+    }
     return c.json(payload);
   }
 
   const jsonText = JSON.stringify(payload);
-  const hash = await sha256Hex(jsonText);
-  const etag = `W/"${hash.slice(0, 24)}"`;
+  const etag = fixedEtag ?? `W/"${(await sha256Hex(jsonText)).slice(0, 24)}"`;
   const headers = new Headers({
     "Cache-Control": `public, max-age=${ttl}, stale-while-revalidate=${ttl * 2}`,
     ETag: etag,
@@ -135,13 +161,14 @@ async function projectWrittenRecord(
   writtenBody: Record<string, unknown>,
   ctx: QueryContext
 ): Promise<Record<string, unknown>> {
+  const hydrated = hydrateRecordScalars(collection, record);
   const readPerm = await getEffectivePermission(db, ctx.user, collection.collection, "read");
   if (readPerm.allowed) {
-    if (readPerm.fields === "*") return record;
+    if (readPerm.fields === "*") return hydrated;
     const allowed = new Set(readPerm.fields);
     if (collection.primaryKey) allowed.add(collection.primaryKey);
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(record)) {
+    for (const [k, v] of Object.entries(hydrated)) {
       if (allowed.has(k)) out[k] = v;
     }
     return out;
@@ -149,7 +176,7 @@ async function projectWrittenRecord(
   const fallbackKeys = new Set(Object.keys(writtenBody));
   if (collection.primaryKey) fallbackKeys.add(collection.primaryKey);
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(record)) {
+  for (const [k, v] of Object.entries(hydrated)) {
     if (fallbackKeys.has(k)) out[k] = v;
   }
   return out;
@@ -366,6 +393,95 @@ itemRoutes.get("/:collection", async (c) => {
   });
 });
 
+itemRoutes.get("/:collection/by/:field/:value", async (c) => {
+  const collectionName = c.req.param("collection");
+  const fieldName = c.req.param("field");
+  const rawValue = c.req.param("value");
+  const schema = await getSchema(c.env.DB);
+  const collection = assertCollection(schema, collectionName);
+  const user = c.get("user");
+  const ctx: QueryContext = { user, nowIso: new Date().toISOString() };
+
+  const perm = await assertPermission(c.env.DB, user, collection.collection, "read");
+  const field = collection.fields.find((f) => f.name === fieldName);
+  if (!field) {
+    throw new HttpError(
+      400,
+      "INVALID_FIELD",
+      `Field "${fieldName}" does not exist on collection "${collectionName}".`
+    );
+  }
+  if (!field.isPrimaryKey && !field.isUnique) {
+    throw new HttpError(
+      400,
+      "INVALID_FIELD",
+      `Field "${fieldName}" on "${collectionName}" must be unique or a primary key for /by lookup.`
+    );
+  }
+  if (perm.fields !== "*" && !perm.fields.includes(fieldName)) {
+    throw new HttpError(
+      403,
+      "FORBIDDEN",
+      `You do not have read access to field "${fieldName}" on "${collectionName}".`
+    );
+  }
+
+  let lookupValue: string | number = rawValue;
+  if (field.dataType === "integer") {
+    const num = Number(rawValue);
+    if (!Number.isInteger(num)) {
+      throw new HttpError(400, "INVALID_PAYLOAD", `Invalid integer value "${rawValue}" for "${fieldName}".`);
+    }
+    lookupValue = num;
+  } else if (field.dataType === "float") {
+    const num = Number(rawValue);
+    if (!Number.isFinite(num)) {
+      throw new HttpError(400, "INVALID_PAYLOAD", `Invalid numeric value "${rawValue}" for "${fieldName}".`);
+    }
+    lookupValue = num;
+  } else if (field.dataType === "boolean") {
+    if (rawValue === "true" || rawValue === "1") lookupValue = 1;
+    else if (rawValue === "false" || rawValue === "0") lookupValue = 0;
+    else throw new HttpError(400, "INVALID_PAYLOAD", `Invalid boolean value "${rawValue}" for "${fieldName}".`);
+  }
+
+  const fieldTree = parseFieldsParam(c.req.query("fields"));
+  const effectiveFilter = applyAutoTenantFilter(collection, user, perm.filter);
+  const policyWhere = compileFilter(schema, collection, effectiveFilter, ctx, "t0");
+
+  const whereSql = policyWhere.sql
+    ? `${quoteIdent("t0")}.${quoteIdent(fieldName)} = ? AND (${policyWhere.sql})`
+    : `${quoteIdent("t0")}.${quoteIdent(fieldName)} = ?`;
+
+  const rawRow = await c.env.DB.prepare(
+    `SELECT "t0".* FROM ${quoteIdent(collection.collection)} AS "t0" WHERE ${whereSql} LIMIT 1`
+  )
+    .bind(lookupValue, ...policyWhere.bindings)
+    .first<Record<string, unknown>>();
+
+  if (!rawRow) {
+    throw new HttpError(
+      404,
+      "ITEM_NOT_FOUND",
+      `Item with ${fieldName}="${rawValue}" not found in "${collectionName}".`
+    );
+  }
+
+  const rowEtag = await computeRowEtag(rawRow);
+  const hydrated = await hydrateRows(
+    c.env.DB,
+    schema,
+    collection,
+    [rawRow],
+    fieldTree,
+    perm.fields,
+    ctx,
+    0
+  );
+
+  return respondMaybeCached(c, collection, { data: hydrated[0] }, rowEtag);
+});
+
 itemRoutes.get("/:collection/:id", async (c) => {
   const collectionName = c.req.param("collection");
   const rawId = c.req.param("id");
@@ -379,7 +495,6 @@ itemRoutes.get("/:collection/:id", async (c) => {
   const pkValue = parsePrimaryKeyParam(collection, rawId);
 
   const fieldTree = parseFieldsParam(c.req.query("fields"));
-  const { selectSql } = buildSelectClause(schema, collection, fieldTree, perm.fields, "t0");
   const effectiveFilter = applyAutoTenantFilter(collection, user, perm.filter);
   const policyWhere = compileFilter(schema, collection, effectiveFilter, ctx, "t0");
 
@@ -388,7 +503,7 @@ itemRoutes.get("/:collection/:id", async (c) => {
     : `${quoteIdent("t0")}.${quoteIdent(pkName)} = ?`;
 
   const row = await c.env.DB.prepare(
-    `SELECT ${selectSql} FROM ${quoteIdent(collection.collection)} AS "t0" WHERE ${whereSql}`
+    `SELECT "t0".* FROM ${quoteIdent(collection.collection)} AS "t0" WHERE ${whereSql}`
   )
     .bind(pkValue, ...policyWhere.bindings)
     .first<Record<string, unknown>>();
@@ -397,6 +512,7 @@ itemRoutes.get("/:collection/:id", async (c) => {
     throw new HttpError(404, "ITEM_NOT_FOUND", `Item "${rawId}" not found in "${collectionName}".`);
   }
 
+  const rowEtag = await computeRowEtag(row);
   const hydrated = await hydrateRows(
     c.env.DB,
     schema,
@@ -408,7 +524,7 @@ itemRoutes.get("/:collection/:id", async (c) => {
     0
   );
 
-  return respondMaybeCached(c, collection, { data: hydrated[0] });
+  return respondMaybeCached(c, collection, { data: hydrated[0] }, rowEtag);
 });
 
 itemRoutes.post("/:collection", async (c) => {
@@ -434,9 +550,95 @@ itemRoutes.post("/:collection", async (c) => {
     }
   }
 
-  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    throw new HttpError(400, "INVALID_PAYLOAD", "Request body must be a JSON object.");
+  const body = (await c.req.json().catch(() => null)) as
+    | Record<string, unknown>
+    | Record<string, unknown>[]
+    | null;
+
+  // Bulk array create: POST /api/items/:collection with [...] (1–100 items)
+  if (Array.isArray(body)) {
+    if (body.length === 0 || body.length > 100) {
+      throw new HttpError(400, "INVALID_PAYLOAD", "Bulk create array must contain 1 to 100 items.");
+    }
+    for (const entry of body) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new HttpError(400, "INVALID_PAYLOAD", "Every item in bulk create array must be a JSON object.");
+      }
+    }
+
+    const prepared = await Promise.all(
+      body.map((entry) => prepareScalarInsertWithRbac(c.env.DB, collection, entry, ctx))
+    );
+
+    let batchRes: D1Result<Record<string, unknown>>[];
+    try {
+      batchRes = await c.env.DB.batch<Record<string, unknown>>(prepared.map((p) => p.statement));
+    } catch (err) {
+      const mapped = mapSqliteError(err);
+      if (mapped) throw mapped;
+      throw err;
+    }
+
+    const projectedList: Record<string, unknown>[] = [];
+    for (let i = 0; i < batchRes.length; i++) {
+      const created = batchRes[i]?.results?.[0];
+      if (!created) {
+        throw new HttpError(500, "INTERNAL_SERVER_ERROR", "Bulk insert did not return a record.");
+      }
+      const projected = await projectWrittenRecord(
+        c.env.DB,
+        collection,
+        created,
+        prepared[i]!.writtenBody,
+        ctx
+      );
+      projectedList.push(projected);
+
+      const pkVal = collection.primaryKey ? created[collection.primaryKey] : null;
+      const pkStr = pkVal !== undefined && pkVal !== null ? String(pkVal) : null;
+      if (pkStr) {
+        await recordRevision(c.env.DB, {
+          collection: collection.collection,
+          item: pkStr,
+          action: "create",
+          data: created,
+          user: ctx.user,
+        });
+      }
+      await logActivity(c.env.DB, {
+        action: "create",
+        collection: collection.collection,
+        item: pkStr,
+        user: ctx.user,
+        payload: prepared[i]!.writtenBody,
+      });
+      dispatchWebhooks(c, {
+        action: "create",
+        collection: collection.collection,
+        item: pkStr,
+        user: ctx.user,
+        payload: created,
+      });
+      dispatchRealtime(c, {
+        action: "create",
+        collection: collection.collection,
+        item: pkStr,
+        user: ctx.user,
+      });
+      dispatchFlows(c, {
+        action: "create",
+        collection: collection.collection,
+        item: pkStr,
+        payload: created,
+        user: ctx.user,
+      });
+    }
+
+    return c.json({ data: projectedList, meta: { count: projectedList.length } }, 201);
+  }
+
+  if (!body || typeof body !== "object") {
+    throw new HttpError(400, "INVALID_PAYLOAD", "Request body must be a JSON object or array of objects.");
   }
 
   const created = await insertItemWithRbac(c.env.DB, schema, collection, body, ctx);
@@ -494,7 +696,34 @@ itemRoutes.patch("/:collection/:id", async (c) => {
     throw new HttpError(400, "INVALID_PAYLOAD", "Request body must be a JSON object.");
   }
 
+  // Optimistic Concurrency Control: enforce If-Match ETag if provided
+  const ifMatch = c.req.header("If-Match")?.trim();
+  if (ifMatch) {
+    const updatePerm = await assertPermission(c.env.DB, ctx.user, collection.collection, "update");
+    const pkName = requirePrimaryKey(collection);
+    const effectiveFilter = applyAutoTenantFilter(collection, ctx.user, updatePerm.filter);
+    const policyWhere = compileFilter(schema, collection, effectiveFilter, ctx, "t0");
+    const checkSql = policyWhere.sql
+      ? `SELECT "t0".* FROM ${quoteIdent(collection.collection)} AS "t0" WHERE "t0".${quoteIdent(pkName)} = ? AND (${policyWhere.sql})`
+      : `SELECT "t0".* FROM ${quoteIdent(collection.collection)} AS "t0" WHERE "t0".${quoteIdent(pkName)} = ?`;
+    const currentRow = await c.env.DB.prepare(checkSql)
+      .bind(pkValue, ...policyWhere.bindings)
+      .first<Record<string, unknown>>();
+    if (!currentRow) {
+      throw new HttpError(404, "ITEM_NOT_FOUND", `Item "${rawId}" not found in "${collectionName}".`);
+    }
+    const currentEtag = await computeRowEtag(currentRow);
+    if (!etagMatchesHeader(ifMatch, currentEtag)) {
+      throw new HttpError(
+        412,
+        "PRECONDITION_FAILED",
+        `Item "${rawId}" in "${collectionName}" was modified concurrently (ETag mismatch).`
+      );
+    }
+  }
+
   const updated = await updateItemWithRbac(c.env.DB, schema, collection, pkValue, body, ctx);
+  const nextEtag = await computeRowEtag(updated);
   const projectedUpdated = await projectWrittenRecord(c.env.DB, collection, updated, body, ctx);
   await recordRevision(c.env.DB, {
     collection: collection.collection,
@@ -531,6 +760,7 @@ itemRoutes.patch("/:collection/:id", async (c) => {
     payload: updated,
     user: ctx.user,
   });
+  c.header("ETag", nextEtag);
   return c.json({ data: projectedUpdated });
 });
 

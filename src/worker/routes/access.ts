@@ -572,6 +572,108 @@ accessRoutes.put("/permissions/upsert", async (c) => {
   return c.json({ data: saved });
 });
 
+const batchPermissionsSchema = z.union([
+  z.object({
+    permissions: z.array(upsertPermissionSchema).min(1).max(200),
+  }),
+  z.array(upsertPermissionSchema).min(1).max(200),
+]);
+
+accessRoutes.put("/permissions/batch", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = batchPermissionsSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new HttpError(
+      400,
+      "FAILED_VALIDATION",
+      parsed.error.issues[0]?.message ?? "Expected an array of 1–200 permission rules."
+    );
+  }
+
+  const items = Array.isArray(parsed.data) ? parsed.data : parsed.data.permissions;
+
+  // Fetch existing permission IDs so updates preserve IDs cleanly
+  const existingRes = await c.env.DB.prepare(
+    "SELECT id, policy_id, collection, action FROM _cms_permissions"
+  ).all<{ id: string; policy_id: string; collection: string; action: string }>();
+  const existingMap = new Map(
+    (existingRes.results ?? []).map((r) => [`${r.policy_id}::${r.collection}::${r.action}`, r.id])
+  );
+
+  const stmts: D1PreparedStatement[] = [];
+  const saved: CmsPermission[] = [];
+
+  for (const item of items) {
+    const { policy_id, collection, action, enabled, fields, permissions, validation, presets } = item;
+    const key = `${policy_id}::${collection}::${action}`;
+    const existingId = existingMap.get(key);
+
+    if (!enabled) {
+      stmts.push(
+        c.env.DB.prepare(
+          "DELETE FROM _cms_permissions WHERE policy_id = ? AND collection = ? AND action = ?"
+        ).bind(policy_id, collection, action)
+      );
+      existingMap.delete(key);
+      continue;
+    }
+
+    const id = existingId ?? crypto.randomUUID();
+    const fieldsJson =
+      fields && !fields.includes("*") ? JSON.stringify(fields) : JSON.stringify(["*"]);
+    const permJson =
+      permissions && Object.keys(permissions).length > 0 ? JSON.stringify(permissions) : null;
+    const valJson =
+      validation && Object.keys(validation).length > 0 ? JSON.stringify(validation) : null;
+    const presetsJson =
+      presets && Object.keys(presets).length > 0 ? JSON.stringify(presets) : null;
+
+    if (existingId) {
+      stmts.push(
+        c.env.DB.prepare(
+          `UPDATE _cms_permissions
+           SET permissions = ?, validation = ?, presets = ?, fields = ?
+           WHERE id = ?`
+        ).bind(permJson, valJson, presetsJson, fieldsJson, id)
+      );
+    } else {
+      stmts.push(
+        c.env.DB.prepare(
+          `INSERT INTO _cms_permissions (id, policy_id, collection, action, permissions, validation, presets, fields)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(id, policy_id, collection, action, permJson, valJson, presetsJson, fieldsJson)
+      );
+      existingMap.set(key, id);
+    }
+
+    saved.push({
+      id,
+      policy_id,
+      collection,
+      action,
+      permissions: permissions ?? null,
+      validation: validation ?? null,
+      presets: presets ?? null,
+      fields: fields ?? ["*"],
+    });
+  }
+
+  try {
+    if (stmts.length > 0) {
+      await c.env.DB.batch(stmts);
+    }
+  } catch (err) {
+    const mapped = mapSqliteError(err);
+    if (mapped) throw mapped;
+    throw err;
+  }
+
+  return c.json({
+    data: saved,
+    meta: { applied: items.length, enabled: saved.length },
+  });
+});
+
 accessRoutes.delete("/permissions/:id", async (c) => {
   const id = c.req.param("id");
   const res = await c.env.DB.prepare("DELETE FROM _cms_permissions WHERE id = ?").bind(id).run();

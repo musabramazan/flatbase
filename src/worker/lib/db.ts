@@ -73,12 +73,56 @@ export function coerceFieldValue(field: FieldMeta, raw: unknown): unknown {
       return num;
     }
     case "json": {
-      if (typeof raw === "string") return raw;
+      if (typeof raw === "string") {
+        try {
+          JSON.parse(raw);
+        } catch {
+          throw new HttpError(400, "INVALID_PAYLOAD", `Field "${field.name}" must be valid JSON.`);
+        }
+        return raw;
+      }
       return JSON.stringify(raw);
     }
     default:
       return typeof raw === "object" ? JSON.stringify(raw) : raw;
   }
+}
+
+export function hydrateFieldValue(field: FieldMeta | undefined, raw: unknown): unknown {
+  if (raw === undefined || raw === null) return null;
+  if (!field) return raw;
+
+  if (field.dataType === "boolean" || field.interface === "boolean") {
+    if (typeof raw === "boolean") return raw;
+    if (raw === 1 || raw === "1" || raw === "true") return true;
+    if (raw === 0 || raw === "0" || raw === "false") return false;
+    return Boolean(raw);
+  }
+
+  if (field.dataType === "json" || field.interface === "json") {
+    if (typeof raw === "string") {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return raw;
+      }
+    }
+    return raw;
+  }
+
+  return raw;
+}
+
+export function hydrateRecordScalars(
+  collection: CollectionSchema,
+  record: Record<string, unknown>
+): Record<string, unknown> {
+  const fieldMap = new Map<string, FieldMeta>(collection.fields.map((f) => [f.name, f]));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(record)) {
+    out[k] = hydrateFieldValue(fieldMap.get(k), v);
+  }
+  return out;
 }
 
 export function mapSqliteError(error: unknown): HttpError | null {

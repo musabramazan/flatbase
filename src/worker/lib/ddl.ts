@@ -438,9 +438,16 @@ export async function createCollection(
   db: D1Database,
   schema: SchemaSnapshot,
   input: CreateCollectionInput
-): Promise<{ collection: CollectionSchema; sql: string[] }> {
+): Promise<{ collection: CollectionSchema; sql: string[]; existed?: boolean }> {
   const name = assertValidIdentifier(input.collection, "collection");
   if (schema.collections[name]) {
+    if (input.ifNotExists) {
+      return {
+        collection: schema.collections[name]!,
+        sql: [],
+        existed: true,
+      };
+    }
     throw new HttpError(409, "RECORD_NOT_UNIQUE", `Collection "${name}" already exists.`);
   }
 
@@ -531,22 +538,55 @@ export async function createCollection(
 
   try {
     await db.prepare(createSql).run();
-    await db
-      .prepare(
-        `INSERT OR REPLACE INTO _cms_collections (collection, icon, note, display_template)
-         VALUES (?, ?, ?, ?)`
-      )
-      .bind(
-        name,
-        input.icon ?? null,
-        input.note ?? null,
-        input.displayTemplate ?? null
-      )
-      .run();
+    const { collectionsBaas } = await checkBaasSchemaCols(db);
+    if (collectionsBaas) {
+      await db
+        .prepare(
+          `INSERT OR REPLACE INTO _cms_collections
+             (collection, icon, note, display_template, hidden, singleton, sort, public_write_rate_limit, require_turnstile, public_cache_ttl)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          name,
+          input.icon ?? null,
+          input.note ?? null,
+          input.displayTemplate ?? null,
+          input.hidden ? 1 : 0,
+          input.singleton ? 1 : 0,
+          input.sort ?? null,
+          input.publicWriteRateLimit ?? null,
+          input.requireTurnstile ? 1 : 0,
+          input.publicCacheTtl ?? 0
+        )
+        .run();
+    } else {
+      await db
+        .prepare(
+          `INSERT OR REPLACE INTO _cms_collections (collection, icon, note, display_template, hidden, singleton, sort)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          name,
+          input.icon ?? null,
+          input.note ?? null,
+          input.displayTemplate ?? null,
+          input.hidden ? 1 : 0,
+          input.singleton ? 1 : 0,
+          input.sort ?? null
+        )
+        .run();
+    }
 
     for (const field of input.fields ?? []) {
+      const normalizedType = normalizeSqlType(field.sqlType);
+      const effectiveInterface =
+        field.interface !== undefined
+          ? field.interface
+          : normalizedType === "BOOLEAN"
+            ? "boolean"
+            : undefined;
       await upsertFieldMeta(db, name, field.field.trim(), {
-        interface: field.interface,
+        interface: effectiveInterface,
         display: field.display,
         note: field.note,
         readonly: field.readonly,

@@ -16,7 +16,23 @@ import { type AppVariables, loadUserById, requireAuth } from "../middleware/auth
 
 const ACCESS_TTL_SECONDS = 15 * 60; // 15 minutes
 const REFRESH_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+const REFRESH_GRACE_WINDOW_MS = 15_000; // 15s rotation grace window for concurrent SSR/BFF refreshes
 const REFRESH_COOKIE_NAME = "yunus_refresh";
+
+const rotationGraceCache = new WeakMap<D1Database, boolean>();
+
+async function hasRotationGraceColumns(db: D1Database): Promise<boolean> {
+  if (rotationGraceCache.get(db) === true) return true;
+  try {
+    const res = await db.prepare("PRAGMA table_info(_cms_sessions)").all<{ name: string }>();
+    const names = new Set((res.results ?? []).map((r) => r.name));
+    const ok = names.has("rotated_at") && names.has("replaced_by_session_id");
+    if (ok) rotationGraceCache.set(db, true);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 const setupSchema = z.object({
   email: z.string().trim().email().max(255),
@@ -28,6 +44,7 @@ const setupSchema = z.object({
 const loginSchema = z.object({
   email: z.string().trim().email().max(255),
   password: z.string().min(1).max(128),
+  mode: z.enum(["cookie", "json"]).optional(),
 });
 
 interface UserAuthRow {
@@ -41,6 +58,8 @@ interface SessionRow {
   id: string;
   user_id: string;
   expires_at: string;
+  rotated_at?: string | null;
+  replaced_by_session_id?: string | null;
 }
 
 function setRefreshCookie(c: Context<{ Bindings: Env; Variables: AppVariables }>, token: string) {
@@ -251,7 +270,10 @@ authRoutes.post("/login", async (c) => {
     c.req.header("User-Agent") ?? null
   );
 
-  setRefreshCookie(c, refreshToken);
+  const isJsonMode = parsed.data.mode === "json";
+  if (!isJsonMode) {
+    setRefreshCookie(c, refreshToken);
+  }
   await logActivity(c.env.DB, {
     action: "login",
     collection: "_cms_users",
@@ -259,28 +281,38 @@ authRoutes.post("/login", async (c) => {
     user,
     comment: "User signed in",
   });
-  return c.json({ access_token: accessToken, expires: expiresAt, user });
+  return c.json(
+    isJsonMode
+      ? { access_token: accessToken, expires: expiresAt, refresh_token: refreshToken, user }
+      : { access_token: accessToken, expires: expiresAt, user }
+  );
 });
 
 authRoutes.post("/refresh", async (c) => {
   assertCookieOriginSafe(c);
   const cookieToken = getCookie(c, REFRESH_COOKIE_NAME);
-  let rawToken = cookieToken;
+  const body = (await c.req.json().catch(() => null)) as {
+    refresh_token?: unknown;
+    mode?: unknown;
+  } | null;
 
-  if (!rawToken) {
-    const body = (await c.req.json().catch(() => null)) as { refresh_token?: unknown } | null;
-    if (body && typeof body.refresh_token === "string") {
-      rawToken = body.refresh_token;
-    }
+  let rawToken = cookieToken;
+  if (!rawToken && body && typeof body.refresh_token === "string") {
+    rawToken = body.refresh_token;
   }
 
   if (!rawToken) {
     throw new HttpError(401, "INVALID_CREDENTIALS", "Refresh token missing.");
   }
 
+  const isJsonMode = body?.mode === "json";
   const tokenHash = await sha256Hex(rawToken);
+  const hasGrace = await hasRotationGraceColumns(c.env.DB);
+
   const session = await c.env.DB.prepare(
-    "SELECT id, user_id, expires_at FROM _cms_sessions WHERE token_hash = ?"
+    hasGrace
+      ? "SELECT id, user_id, expires_at, rotated_at, replaced_by_session_id FROM _cms_sessions WHERE token_hash = ?"
+      : "SELECT id, user_id, expires_at FROM _cms_sessions WHERE token_hash = ?"
   )
     .bind(tokenHash)
     .first<SessionRow>();
@@ -289,42 +321,133 @@ authRoutes.post("/refresh", async (c) => {
     if (session) {
       await c.env.DB.prepare("DELETE FROM _cms_sessions WHERE id = ?").bind(session.id).run();
     }
-    clearRefreshCookie(c);
+    if (!isJsonMode) clearRefreshCookie(c);
     throw new HttpError(401, "INVALID_CREDENTIALS", "Refresh session expired or invalid.");
   }
 
-  const consumed = await c.env.DB.prepare("DELETE FROM _cms_sessions WHERE id = ?")
-    .bind(session.id)
-    .run();
-  if ((consumed.meta?.changes ?? 0) !== 1) {
-    clearRefreshCookie(c);
+  const handleGracefulReuse = async (rotatedSession: SessionRow) => {
+    const rotatedMs = rotatedSession.rotated_at
+      ? new Date(rotatedSession.rotated_at).getTime()
+      : 0;
+    const withinGrace =
+      rotatedMs > 0 && Date.now() - rotatedMs <= REFRESH_GRACE_WINDOW_MS;
+
+    if (withinGrace && rotatedSession.replaced_by_session_id) {
+      const replacement = await c.env.DB.prepare(
+        "SELECT id, expires_at FROM _cms_sessions WHERE id = ?"
+      )
+        .bind(rotatedSession.replaced_by_session_id)
+        .first<{ id: string; expires_at: string }>();
+
+      if (replacement && new Date(replacement.expires_at).getTime() > Date.now()) {
+        const user = await loadUserById(c.env.DB, rotatedSession.user_id);
+        if (!user) {
+          if (!isJsonMode) clearRefreshCookie(c);
+          throw new HttpError(401, "INVALID_CREDENTIALS", "User account is inactive.");
+        }
+        const secret = await resolveJwtSecret(c.env);
+        const { token: accessToken, expiresAt } = await signJwt(
+          { sub: user.id, role: user.role_id, admin: user.admin_access },
+          secret,
+          ACCESS_TTL_SECONDS
+        );
+        return c.json({
+          access_token: accessToken,
+          expires: expiresAt,
+          user,
+          rotated_grace: true,
+        });
+      }
+    }
+
+    // Outside grace window (possible replay) — revoke rotated session & replacement
+    await c.env.DB.prepare("DELETE FROM _cms_sessions WHERE id = ? OR id = ?")
+      .bind(rotatedSession.id, rotatedSession.replaced_by_session_id ?? "")
+      .run();
+    if (!isJsonMode) clearRefreshCookie(c);
     throw new HttpError(401, "INVALID_CREDENTIALS", "Refresh session already used.");
+  };
+
+  if (hasGrace && session.rotated_at) {
+    return handleGracefulReuse(session);
   }
 
   const user = await loadUserById(c.env.DB, session.user_id);
   if (!user) {
-    clearRefreshCookie(c);
+    await c.env.DB.prepare("DELETE FROM _cms_sessions WHERE id = ?").bind(session.id).run();
+    if (!isJsonMode) clearRefreshCookie(c);
     throw new HttpError(401, "INVALID_CREDENTIALS", "User account is inactive.");
   }
 
   const newRefreshToken = generateSecureToken(32);
   const newRefreshHash = await sha256Hex(newRefreshToken);
   const newSessionId = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
   const expiresAtIso = new Date(Date.now() + REFRESH_TTL_SECONDS * 1000).toISOString();
 
-  await c.env.DB.prepare(
-    `INSERT INTO _cms_sessions (id, user_id, token_hash, expires_at, ip, user_agent)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      newSessionId,
-      user.id,
-      newRefreshHash,
-      expiresAtIso,
-      c.req.header("CF-Connecting-IP") ?? null,
-      c.req.header("User-Agent") ?? null
+  if (hasGrace) {
+    const marked = await c.env.DB.prepare(
+      `UPDATE _cms_sessions
+       SET rotated_at = ?, replaced_by_session_id = ?
+       WHERE id = ? AND rotated_at IS NULL`
     )
-    .run();
+      .bind(nowIso, newSessionId, session.id)
+      .run();
+
+    if ((marked.meta?.changes ?? 0) !== 1) {
+      // Another isolate rotated this session just milliseconds ago; check grace window
+      const latest = await c.env.DB.prepare(
+        "SELECT id, user_id, expires_at, rotated_at, replaced_by_session_id FROM _cms_sessions WHERE id = ?"
+      )
+        .bind(session.id)
+        .first<SessionRow>();
+      if (latest && latest.rotated_at) {
+        return handleGracefulReuse(latest);
+      }
+      if (!isJsonMode) clearRefreshCookie(c);
+      throw new HttpError(401, "INVALID_CREDENTIALS", "Refresh session already used.");
+    }
+
+    const graceCutoffIso = new Date(Date.now() - REFRESH_GRACE_WINDOW_MS * 2).toISOString();
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO _cms_sessions (id, user_id, token_hash, expires_at, ip, user_agent)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(
+        newSessionId,
+        user.id,
+        newRefreshHash,
+        expiresAtIso,
+        c.req.header("CF-Connecting-IP") ?? null,
+        c.req.header("User-Agent") ?? null
+      ),
+      c.env.DB.prepare(
+        "DELETE FROM _cms_sessions WHERE rotated_at IS NOT NULL AND rotated_at < ?"
+      ).bind(graceCutoffIso),
+    ]);
+  } else {
+    const consumed = await c.env.DB.prepare("DELETE FROM _cms_sessions WHERE id = ?")
+      .bind(session.id)
+      .run();
+    if ((consumed.meta?.changes ?? 0) !== 1) {
+      if (!isJsonMode) clearRefreshCookie(c);
+      throw new HttpError(401, "INVALID_CREDENTIALS", "Refresh session already used.");
+    }
+
+    await c.env.DB.prepare(
+      `INSERT INTO _cms_sessions (id, user_id, token_hash, expires_at, ip, user_agent)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        newSessionId,
+        user.id,
+        newRefreshHash,
+        expiresAtIso,
+        c.req.header("CF-Connecting-IP") ?? null,
+        c.req.header("User-Agent") ?? null
+      )
+      .run();
+  }
 
   const secret = await resolveJwtSecret(c.env);
   const { token: accessToken, expiresAt } = await signJwt(
@@ -333,18 +456,44 @@ authRoutes.post("/refresh", async (c) => {
     ACCESS_TTL_SECONDS
   );
 
-  setRefreshCookie(c, newRefreshToken);
-  return c.json({ access_token: accessToken, expires: expiresAt, user });
+  if (!isJsonMode) {
+    setRefreshCookie(c, newRefreshToken);
+  }
+  return c.json(
+    isJsonMode
+      ? { access_token: accessToken, expires: expiresAt, refresh_token: newRefreshToken, user }
+      : { access_token: accessToken, expires: expiresAt, user }
+  );
 });
 
 authRoutes.post("/logout", async (c) => {
   assertCookieOriginSafe(c);
-  const rawToken = getCookie(c, REFRESH_COOKIE_NAME);
+  let rawToken = getCookie(c, REFRESH_COOKIE_NAME);
+  if (!rawToken) {
+    const body = (await c.req.json().catch(() => null)) as { refresh_token?: unknown } | null;
+    if (body && typeof body.refresh_token === "string" && body.refresh_token.trim()) {
+      rawToken = body.refresh_token.trim();
+    }
+  }
   if (rawToken) {
     const tokenHash = await sha256Hex(rawToken);
-    await c.env.DB.prepare("DELETE FROM _cms_sessions WHERE token_hash = ?")
-      .bind(tokenHash)
-      .run();
+    const hasGrace = await hasRotationGraceColumns(c.env.DB);
+    if (hasGrace) {
+      const existing = await c.env.DB.prepare(
+        "SELECT id, replaced_by_session_id FROM _cms_sessions WHERE token_hash = ?"
+      )
+        .bind(tokenHash)
+        .first<{ id: string; replaced_by_session_id: string | null }>();
+      if (existing) {
+        await c.env.DB.prepare("DELETE FROM _cms_sessions WHERE id = ? OR id = ?")
+          .bind(existing.id, existing.replaced_by_session_id ?? "")
+          .run();
+      }
+    } else {
+      await c.env.DB.prepare("DELETE FROM _cms_sessions WHERE token_hash = ?")
+        .bind(tokenHash)
+        .run();
+    }
   }
   clearRefreshCookie(c);
   return c.body(null, 204);

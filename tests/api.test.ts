@@ -275,10 +275,10 @@ describe("Yunus API integration", () => {
     });
     expect(createRes.status).toBe(201);
     const created = (await createRes.json()) as {
-      data: { id: number; title: string; featured: number };
+      data: { id: number; title: string; featured: boolean };
     };
     expect(created.data.title).toBe("Vitest Integration Post");
-    expect(created.data.featured).toBe(1);
+    expect(created.data.featured).toBe(true);
     const createdId = created.data.id;
 
     // Read single

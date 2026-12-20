@@ -178,6 +178,34 @@ const SYSTEM_MIGRATIONS: SystemMigrationDef[] = [
       );
     },
   },
+  {
+    name: "0003_auth_rotation_grace.sql",
+    description:
+      "Refresh token rotation grace window columns (rotated_at, replaced_by_session_id) on _cms_sessions for concurrent BFF/SSR refreshes.",
+    isApplied: async (db) => {
+      const cols = await getTableColumns(db, "_cms_sessions");
+      return cols.has("rotated_at") && cols.has("replaced_by_session_id");
+    },
+    apply: async (db) => {
+      await addColumnIfMissing(
+        db,
+        "_cms_sessions",
+        "rotated_at",
+        `ALTER TABLE _cms_sessions ADD COLUMN rotated_at TEXT`
+      );
+      await addColumnIfMissing(
+        db,
+        "_cms_sessions",
+        "replaced_by_session_id",
+        `ALTER TABLE _cms_sessions ADD COLUMN replaced_by_session_id TEXT`
+      );
+      await db
+        .prepare(
+          `CREATE INDEX IF NOT EXISTS idx_cms_sessions_replaced_by ON _cms_sessions(replaced_by_session_id)`
+        )
+        .run();
+    },
+  },
 ];
 
 export interface SystemMigrationStatus {

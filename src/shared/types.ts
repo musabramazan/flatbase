@@ -311,8 +311,15 @@ export interface CreateCollectionInput {
   note?: string | null;
   displayTemplate?: string | null;
   icon?: string | null;
+  hidden?: boolean;
+  singleton?: boolean;
+  sort?: number | null;
   includeStatus?: boolean;
   includeTimestamps?: boolean;
+  publicWriteRateLimit?: number | null;
+  requireTurnstile?: boolean;
+  publicCacheTtl?: number;
+  ifNotExists?: boolean;
   fields?: CreateFieldInput[];
 }
 

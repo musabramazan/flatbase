@@ -132,8 +132,15 @@ const createCollectionSchema = z.object({
   note: z.string().max(500).nullable().optional(),
   displayTemplate: z.string().max(200).nullable().optional(),
   icon: z.string().max(50).nullable().optional(),
+  hidden: z.boolean().optional(),
+  singleton: z.boolean().optional(),
+  sort: z.number().int().nullable().optional(),
   includeStatus: z.boolean().optional(),
   includeTimestamps: z.boolean().optional(),
+  publicWriteRateLimit: z.number().int().min(1).max(10_000).nullable().optional(),
+  requireTurnstile: z.boolean().optional(),
+  publicCacheTtl: z.number().int().min(0).max(86_400).optional(),
+  ifNotExists: z.boolean().optional(),
   fields: z.array(createFieldSchema).optional(),
 });
 
@@ -335,6 +342,9 @@ schemaRoutes.post("/collections", requireAdmin, async (c) => {
   }
   const snapshot = await getSchema(c.env.DB);
   const result = await createCollection(c.env.DB, snapshot, parsed.data);
+  if (result.existed) {
+    return c.json({ data: result.collection, meta: { sql: [], existed: true } }, 200);
+  }
   await logActivity(c.env.DB, {
     action: "ddl",
     collection: result.collection.collection,

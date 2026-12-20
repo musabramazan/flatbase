@@ -233,6 +233,8 @@ fileRoutes.get("/files", requireAuth, async (c) => {
   const search = c.req.query("search")?.trim() ?? "";
   const folder = c.req.query("folder")?.trim() ?? "";
   const type = c.req.query("type")?.trim() ?? "";
+  const visibility = c.req.query("visibility")?.trim() ?? "";
+  const mimePrefix = c.req.query("mime_prefix")?.trim() ?? "";
 
   const conditions: string[] = [];
   const bindings: unknown[] = [];
@@ -268,6 +270,18 @@ fileRoutes.get("/files", requireAuth, async (c) => {
     conditions.push(docExpr);
   } else if (type === "other") {
     conditions.push(`(type NOT LIKE 'image/%' AND NOT ${docExpr})`);
+  }
+
+  if (visibility === "public" || visibility === "private") {
+    conditions.push("visibility = ?");
+    bindings.push(visibility);
+  } else if (visibility) {
+    throw new HttpError(400, "INVALID_QUERY", "Query parameter 'visibility' must be 'public' or 'private'.");
+  }
+
+  if (mimePrefix) {
+    conditions.push("LOWER(type) LIKE LOWER(?) ESCAPE '\\'");
+    bindings.push(`${escapeLike(mimePrefix)}%`);
   }
 
   const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -913,15 +927,109 @@ fileRoutes.get("/assets/:id", async (c) => {
   const disposition = forceAttachment || c.req.query("download") === "1" ? "attachment" : "inline";
   const safeDownloadName = row.filename_download.replace(/[\\;"\r\n]/g, "") || "download.bin";
 
+  // Optional on-the-fly Cloudflare Image Resizing for raster images (?w=&h=&fit=&format=&q=)
+  const rawW = c.req.query("w");
+  const rawH = c.req.query("h");
+  const rawFit = c.req.query("fit");
+  const rawFormat = c.req.query("format");
+  const rawQ = c.req.query("q");
+  const wantsTransform = Boolean(rawW || rawH || rawFit || rawFormat || rawQ);
+  const isTransformableRaster =
+    !forceAttachment &&
+    disposition === "inline" &&
+    (mimeBase === "image/jpeg" ||
+      mimeBase === "image/png" ||
+      mimeBase === "image/webp" ||
+      mimeBase === "image/avif" ||
+      mimeBase === "image/gif");
+
+  let transformStatus: "bypass" | "fallback" | null = null;
+  if (wantsTransform && isTransformableRaster) {
+    const parseDim = (val: string | undefined, label: string): number | undefined => {
+      if (!val) return undefined;
+      const n = Number.parseInt(val, 10);
+      if (!Number.isFinite(n) || n < 1 || n > 4096) {
+        throw new HttpError(400, "INVALID_QUERY", `Query parameter '${label}' must be between 1 and 4096.`);
+      }
+      return n;
+    };
+    const width = parseDim(rawW, "w");
+    const height = parseDim(rawH, "h");
+    const allowedFits = new Set(["scale-down", "contain", "cover", "crop", "pad"]);
+    if (rawFit && !allowedFits.has(rawFit)) {
+      throw new HttpError(400, "INVALID_QUERY", "Query parameter 'fit' must be one of: scale-down, contain, cover, crop, pad.");
+    }
+    const allowedFormats = new Set(["auto", "avif", "webp", "jpeg", "png"]);
+    if (rawFormat && !allowedFormats.has(rawFormat)) {
+      throw new HttpError(400, "INVALID_QUERY", "Query parameter 'format' must be one of: auto, avif, webp, jpeg, png.");
+    }
+    let quality: number | undefined;
+    if (rawQ) {
+      const qNum = Number.parseInt(rawQ, 10);
+      if (!Number.isFinite(qNum) || qNum < 1 || qNum > 100) {
+        throw new HttpError(400, "INVALID_QUERY", "Query parameter 'q' must be between 1 and 100.");
+      }
+      quality = qNum;
+    }
+
+    // Attempt Cloudflare Image Resizing on Cloudflare edge (avoid self-fetch loops in local dev)
+    const isCloudflareEdge = Boolean(c.req.header("CF-Ray")) && c.req.header("X-Yunus-Raw-Asset") !== "1";
+    if (isCloudflareEdge) {
+      try {
+        const rawUrl = new URL(c.req.url);
+        rawUrl.searchParams.delete("w");
+        rawUrl.searchParams.delete("h");
+        rawUrl.searchParams.delete("fit");
+        rawUrl.searchParams.delete("format");
+        rawUrl.searchParams.delete("q");
+        const cfImage: Record<string, unknown> = {};
+        if (width) cfImage.width = width;
+        if (height) cfImage.height = height;
+        if (rawFit) cfImage.fit = rawFit;
+        if (rawFormat && rawFormat !== "auto") cfImage.format = rawFormat;
+        if (quality) cfImage.quality = quality;
+
+        const transformed = await fetch(rawUrl.toString(), {
+          headers: {
+            "X-Yunus-Raw-Asset": "1",
+            ...(c.req.header("Authorization") ? { Authorization: c.req.header("Authorization")! } : {}),
+            ...(c.req.header("Accept") ? { Accept: c.req.header("Accept")! } : {}),
+          },
+          cf: { image: cfImage },
+        } as RequestInit);
+
+        if (transformed.ok && transformed.body) {
+          const outHeaders = new Headers(transformed.headers);
+          outHeaders.set("Cache-Control", cacheControl);
+          outHeaders.set("X-Content-Type-Options", "nosniff");
+          outHeaders.set("Content-Security-Policy", "sandbox; default-src 'none'");
+          outHeaders.set("Content-Disposition", `${disposition}; filename="${safeDownloadName}"`);
+          outHeaders.set("X-Yunus-Image-Transform", "applied");
+          return new Response(transformed.body, { status: 200, headers: outHeaders });
+        }
+        transformStatus = "fallback";
+      } catch {
+        transformStatus = "fallback";
+      }
+    } else {
+      transformStatus = "fallback";
+    }
+  }
+
+  const responseHeaders: Record<string, string> = {
+    "Content-Type": row.type || "application/octet-stream",
+    ETag: obj.httpEtag,
+    "Cache-Control": cacheControl,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox; default-src 'none'",
+    "Content-Disposition": `${disposition}; filename="${safeDownloadName}"`,
+  };
+  if (transformStatus) {
+    responseHeaders["X-Yunus-Image-Transform"] = transformStatus;
+  }
+
   return new Response(obj.body, {
     status: 200,
-    headers: {
-      "Content-Type": row.type || "application/octet-stream",
-      ETag: obj.httpEtag,
-      "Cache-Control": cacheControl,
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "sandbox; default-src 'none'",
-      "Content-Disposition": `${disposition}; filename="${safeDownloadName}"`,
-    },
+    headers: responseHeaders,
   });
 });

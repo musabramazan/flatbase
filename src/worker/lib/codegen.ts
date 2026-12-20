@@ -96,13 +96,42 @@ export function generateTypedClientSdk(schema: SchemaSnapshot): string {
   const typesBlock = generateTypeScriptTypes(schema);
   const clientCode = `export interface YunusClientOptions {
   baseUrl: string;
+  /** User JWT or static secret API key (sent as Authorization: Bearer <token>). */
   token?: string;
+  /** Publishable API key (sent as X-Yunus-Key: <key>). */
+  publishableKey?: string;
+  /** Optional Cloudflare Turnstile token for public writes. */
+  turnstileToken?: string;
   fetch?: typeof fetch;
 }
 
-export interface YunusListQuery {
+export type YunusFilterOperator = {
+  _eq?: unknown;
+  _neq?: unknown;
+  _gt?: unknown;
+  _gte?: unknown;
+  _lt?: unknown;
+  _lte?: unknown;
+  _in?: unknown[];
+  _nin?: unknown[];
+  _contains?: string;
+  _icontains?: string;
+  _starts_with?: string;
+  _ends_with?: string;
+  _null?: boolean;
+  _nnull?: boolean;
+};
+
+export type YunusFilter<T = Record<string, unknown>> = {
+  _and?: YunusFilter<T>[];
+  _or?: YunusFilter<T>[];
+} & {
+  [K in keyof T]?: YunusFilterOperator | T[K] | Record<string, unknown>;
+};
+
+export interface YunusListQuery<T = Record<string, unknown>> {
   fields?: string;
-  filter?: Record<string, unknown>;
+  filter?: YunusFilter<T>;
   search?: string;
   sort?: string;
   limit?: number;
@@ -116,6 +145,22 @@ export interface YunusListMeta {
   offset: number;
 }
 
+export type YunusBatchOperation =
+  | { op: "create"; collection: CollectionName; data: Record<string, unknown> }
+  | { op: "update"; collection: CollectionName; id: string | number; data: Record<string, unknown> }
+  | { op: "delete"; collection: CollectionName; id: string | number };
+
+export interface YunusBatchQuery {
+  id?: string;
+  collection: CollectionName;
+  fields?: string;
+  filter?: Record<string, unknown>;
+  search?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
+}
+
 export function createYunusClient(options: YunusClientOptions) {
   const baseUrl = options.baseUrl.replace(/\\/+$/, "");
   const fetcher = options.fetch ?? fetch;
@@ -124,6 +169,12 @@ export function createYunusClient(options: YunusClientOptions) {
     const headers = new Headers(init.headers);
     if (options.token && !headers.has("Authorization")) {
       headers.set("Authorization", \`Bearer \${options.token}\`);
+    }
+    if (options.publishableKey && !headers.has("X-Yunus-Key")) {
+      headers.set("X-Yunus-Key", options.publishableKey);
+    }
+    if (options.turnstileToken && !headers.has("X-Turnstile-Token")) {
+      headers.set("X-Turnstile-Token", options.turnstileToken);
     }
     if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
@@ -137,20 +188,43 @@ export function createYunusClient(options: YunusClientOptions) {
     const parsed = text ? JSON.parse(text) : null;
     if (!res.ok) {
       const msg = parsed?.errors?.[0]?.message ?? \`Yunus API error (\${res.status})\`;
-      throw new Error(msg);
+      const err = new Error(msg) as Error & { status?: number; code?: string };
+      err.status = res.status;
+      err.code = parsed?.errors?.[0]?.extensions?.code;
+      throw err;
     }
     return parsed as T;
   }
 
   return {
     health() {
-      return request<{ status: string; service: string; db: string; timestamp: string }>("/api/health");
+      return request<{ status: string; service: string; version: string; db: string; timestamp: string }>("/api/health");
+    },
+
+    batch(operations: YunusBatchOperation[]) {
+      return request<{ data: Array<{ op: string; collection: string; data?: unknown; id?: string | number; deleted?: boolean }>; meta: { count: number } }>(
+        "/api/batch",
+        {
+          method: "POST",
+          body: JSON.stringify({ operations }),
+        }
+      );
+    },
+
+    queryBatch(queries: YunusBatchQuery[]) {
+      return request<{ data: Array<{ id: string; collection: string; data: Record<string, unknown>[]; meta: { count: number; limit: number; offset: number } }> }>(
+        "/api/query/batch",
+        {
+          method: "POST",
+          body: JSON.stringify({ queries }),
+        }
+      );
     },
 
     items<K extends CollectionName>(collection: K) {
       const col = encodeURIComponent(String(collection));
       return {
-        list(query?: YunusListQuery) {
+        list(query?: YunusListQuery<YunusSchema[K]>) {
           const params = new URLSearchParams();
           if (query?.fields) params.set("fields", query.fields);
           if (query?.filter) params.set("filter", JSON.stringify(query.filter));
@@ -172,6 +246,18 @@ export function createYunusClient(options: YunusClientOptions) {
           return request<{ data: YunusSchema[K] }>(qs ? \`\${itemPath}?\${qs}\` : itemPath);
         },
 
+        by<F extends keyof YunusSchema[K] & string>(
+          field: F,
+          value: string | number | boolean,
+          query?: { fields?: string }
+        ) {
+          const params = new URLSearchParams();
+          if (query?.fields) params.set("fields", query.fields);
+          const qs = params.toString();
+          const itemPath = \`/api/items/\${col}/by/\${encodeURIComponent(field)}/\${encodeURIComponent(String(value))}\`;
+          return request<{ data: YunusSchema[K] }>(qs ? \`\${itemPath}?\${qs}\` : itemPath);
+        },
+
         create(payload: Partial<YunusSchema[K]>) {
           return request<{ data: YunusSchema[K] }>(\`/api/items/\${col}\`, {
             method: "POST",
@@ -179,11 +265,25 @@ export function createYunusClient(options: YunusClientOptions) {
           });
         },
 
-        update(id: string | number, payload: Partial<YunusSchema[K]>) {
+        createMany(payloads: Partial<YunusSchema[K]>[]) {
+          return request<{ data: YunusSchema[K][]; meta: { count: number } }>(\`/api/items/\${col}\`, {
+            method: "POST",
+            body: JSON.stringify(payloads),
+          });
+        },
+
+        update(
+          id: string | number,
+          payload: Partial<YunusSchema[K]>,
+          opts?: { ifMatch?: string }
+        ) {
+          const headers: Record<string, string> = {};
+          if (opts?.ifMatch) headers["If-Match"] = opts.ifMatch;
           return request<{ data: YunusSchema[K] }>(
             \`/api/items/\${col}/\${encodeURIComponent(String(id))}\`,
             {
               method: "PATCH",
+              headers,
               body: JSON.stringify(payload),
             }
           );
@@ -198,6 +298,29 @@ export function createYunusClient(options: YunusClientOptions) {
     },
 
     files: {
+      list(query?: {
+        limit?: number;
+        offset?: number;
+        search?: string;
+        folder?: string;
+        type?: "image" | "document" | "other";
+        visibility?: "public" | "private";
+        mime_prefix?: string;
+      }) {
+        const params = new URLSearchParams();
+        if (query?.limit !== undefined) params.set("limit", String(query.limit));
+        if (query?.offset !== undefined) params.set("offset", String(query.offset));
+        if (query?.search) params.set("search", query.search);
+        if (query?.folder) params.set("folder", query.folder);
+        if (query?.type) params.set("type", query.type);
+        if (query?.visibility) params.set("visibility", query.visibility);
+        if (query?.mime_prefix) params.set("mime_prefix", query.mime_prefix);
+        const qs = params.toString();
+        return request<{ data: Array<{ id: string; url: string; filename_download: string; type: string; visibility: "public" | "private" }>; meta: { total_count: number; limit: number; offset: number } }>(
+          qs ? \`/api/files?\${qs}\` : "/api/files"
+        );
+      },
+
       upload(
         file: File | Blob,
         meta?: {
