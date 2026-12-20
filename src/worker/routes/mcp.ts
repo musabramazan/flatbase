@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { CreateFieldInput, FilterRule, SchemaSnapshot, SupportedSqlType } from "@shared/types";
+import { YUNUS_VERSION } from "@shared/version";
 import { logActivity } from "../lib/activity";
 import {
   buildSchemaSnapshot,
@@ -22,6 +23,9 @@ import {
   hydrateRows,
   insertItemWithRbac,
   parseFieldsParam,
+  prepareDeleteWithRbac,
+  prepareScalarInsertWithRbac,
+  prepareScalarUpdateWithRbac,
   updateItemWithRbac,
 } from "../lib/relations";
 import { recordRevision } from "../lib/revisions";
@@ -190,6 +194,10 @@ const ALL_TOOLS: McpToolDef[] = [
         includeStatus: { type: "boolean" },
         includeTimestamps: { type: "boolean" },
         note: { type: "string" },
+        ifNotExists: { type: "boolean", description: "Return existing collection instead of 409 if already present" },
+        publicCacheTtl: { type: "number", minimum: 0, maximum: 86400 },
+        publicWriteRateLimit: { type: "number", minimum: 1, maximum: 10000 },
+        requireTurnstile: { type: "boolean" },
         fields: {
           type: "array",
           description: "Optional additional columns to add right after table creation",
@@ -285,6 +293,61 @@ const ALL_TOOLS: McpToolDef[] = [
         presets: { type: "object" },
       },
       required: ["policy_id", "collection", "action"],
+    },
+  },
+  {
+    name: "batch_permissions",
+    description:
+      "Admin builder tool: atomically upsert or disable up to 200 RBAC permission rules in a single D1 batch transaction.",
+    readOnly: false,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        permissions: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              policy_id: { type: "string" },
+              collection: { type: "string" },
+              action: { type: "string", enum: ["create", "read", "update", "delete"] },
+              enabled: { type: "boolean" },
+              fields: { type: "array", items: { type: "string" } },
+              permissions: { type: "object" },
+              validation: { type: "object" },
+              presets: { type: "object" },
+            },
+            required: ["policy_id", "collection", "action", "enabled"],
+          },
+        },
+      },
+      required: ["permissions"],
+    },
+  },
+  {
+    name: "batch_write",
+    description:
+      "Atomically execute up to 100 create/update/delete item operations across collections in a single D1 transaction (per-op RBAC & tenant isolation enforced).",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        operations: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              op: { type: "string", enum: ["create", "update", "delete"] },
+              collection: { type: "string" },
+              id: { type: ["string", "number"] },
+              data: { type: "object" },
+            },
+            required: ["op", "collection"],
+          },
+        },
+      },
+      required: ["operations"],
     },
   },
   {
@@ -475,7 +538,7 @@ mcpRoutes.post("/", async (c) => {
       jsonRpcResult(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: "yunus-cms", version: "1.0.0" },
+        serverInfo: { name: "yunus-cms", version: YUNUS_VERSION },
       })
     );
   }
@@ -977,6 +1040,13 @@ async function executeMcpTool(
     const includeStatus = Boolean(args.includeStatus);
     const includeTimestamps = args.includeTimestamps !== false;
     const note = typeof args.note === "string" ? args.note : undefined;
+    const ifNotExists = Boolean(args.ifNotExists);
+    const publicCacheTtl =
+      typeof args.publicCacheTtl === "number" ? args.publicCacheTtl : undefined;
+    const publicWriteRateLimit =
+      typeof args.publicWriteRateLimit === "number" ? args.publicWriteRateLimit : undefined;
+    const requireTurnstile =
+      typeof args.requireTurnstile === "boolean" ? args.requireTurnstile : undefined;
 
     let schema = await getSchema(c.env.DB);
     const created = await createCollection(c.env.DB, schema, {
@@ -985,7 +1055,14 @@ async function executeMcpTool(
       includeStatus,
       includeTimestamps,
       note,
+      ifNotExists,
+      publicCacheTtl,
+      publicWriteRateLimit,
+      requireTurnstile,
     });
+    if (created.existed) {
+      return { collection: created.collection, existed: true, addedFields: [] };
+    }
 
     const addedFields: string[] = [];
     const extraFields = Array.isArray(args.fields) ? (args.fields as Array<Record<string, unknown>>) : [];
@@ -1336,6 +1413,141 @@ async function executeMcpTool(
       "MCP"
     );
     return { data: result };
+  }
+
+  if (toolName === "batch_permissions") {
+    const rawList = Array.isArray(args.permissions)
+      ? (args.permissions as Array<Record<string, unknown>>)
+      : [];
+    if (rawList.length === 0 || rawList.length > 200) {
+      throw new HttpError(400, "FAILED_VALIDATION", "permissions must be an array of 1 to 200 rules.");
+    }
+    const existingRes = await c.env.DB.prepare(
+      "SELECT id, policy_id, collection, action FROM _cms_permissions"
+    ).all<{ id: string; policy_id: string; collection: string; action: string }>();
+    const existingMap = new Map(
+      (existingRes.results ?? []).map((r) => [`${r.policy_id}::${r.collection}::${r.action}`, r.id])
+    );
+
+    const stmts: D1PreparedStatement[] = [];
+    let enabledCount = 0;
+
+    for (const item of rawList) {
+      const policyId = String(item.policy_id ?? "").trim();
+      const collection = String(item.collection ?? "").trim();
+      const action = String(item.action ?? "").trim();
+      const enabled = Boolean(item.enabled);
+      if (!policyId || !collection || !["create", "read", "update", "delete"].includes(action)) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          "Each permission requires valid policy_id, collection, and action (create|read|update|delete)."
+        );
+      }
+      const key = `${policyId}::${collection}::${action}`;
+      const existingId = existingMap.get(key);
+      if (!enabled) {
+        stmts.push(
+          c.env.DB.prepare(
+            "DELETE FROM _cms_permissions WHERE policy_id = ? AND collection = ? AND action = ?"
+          ).bind(policyId, collection, action)
+        );
+        existingMap.delete(key);
+        continue;
+      }
+
+      const id = existingId ?? crypto.randomUUID();
+      const rawFields = Array.isArray(item.fields) ? item.fields.map(String) : ["*"];
+      const fieldsJson = JSON.stringify(rawFields.includes("*") ? ["*"] : rawFields);
+      const permJson =
+        item.permissions && typeof item.permissions === "object"
+          ? JSON.stringify(item.permissions)
+          : null;
+      const valJson =
+        item.validation && typeof item.validation === "object"
+          ? JSON.stringify(item.validation)
+          : null;
+      const presetsJson =
+        item.presets && typeof item.presets === "object" ? JSON.stringify(item.presets) : null;
+
+      if (existingId) {
+        stmts.push(
+          c.env.DB.prepare(
+            `UPDATE _cms_permissions SET permissions = ?, validation = ?, presets = ?, fields = ? WHERE id = ?`
+          ).bind(permJson, valJson, presetsJson, fieldsJson, id)
+        );
+      } else {
+        stmts.push(
+          c.env.DB.prepare(
+            `INSERT INTO _cms_permissions (id, policy_id, collection, action, permissions, validation, presets, fields)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          ).bind(id, policyId, collection, action, permJson, valJson, presetsJson, fieldsJson)
+        );
+        existingMap.set(key, id);
+      }
+      enabledCount++;
+    }
+
+    if (stmts.length > 0) {
+      await c.env.DB.batch(stmts);
+    }
+    return { applied: rawList.length, enabled: enabledCount };
+  }
+
+  if (toolName === "batch_write") {
+    const rawOps = Array.isArray(args.operations)
+      ? (args.operations as Array<Record<string, unknown>>)
+      : [];
+    if (rawOps.length === 0 || rawOps.length > 100) {
+      throw new HttpError(400, "FAILED_VALIDATION", "operations must be an array of 1 to 100 items.");
+    }
+    const schema = await getSchema(c.env.DB);
+    const keyScopes = c.get("apiKeyScopes");
+    const stmts: D1PreparedStatement[] = [];
+    const meta: Array<{ op: string; collection: string; id?: string | number }> = [];
+
+    for (const rawOp of rawOps) {
+      const opType = String(rawOp.op ?? "");
+      const colName = String(rawOp.collection ?? "").trim();
+      const col = assertCollection(schema, colName);
+
+      if (opType === "create") {
+        if (keyScopes && !hasCollectionScope(keyScopes, col.collection, "create")) {
+          throw new HttpError(403, "FORBIDDEN", `Missing create scope for "${col.collection}".`);
+        }
+        const data = (rawOp.data ?? {}) as Record<string, unknown>;
+        const prep = await prepareScalarInsertWithRbac(c.env.DB, col, data, ctx);
+        stmts.push(prep.statement);
+        meta.push({ op: "create", collection: col.collection });
+      } else if (opType === "update") {
+        if (keyScopes && !hasCollectionScope(keyScopes, col.collection, "update")) {
+          throw new HttpError(403, "FORBIDDEN", `Missing update scope for "${col.collection}".`);
+        }
+        const id = rawOp.id as string | number;
+        const data = (rawOp.data ?? {}) as Record<string, unknown>;
+        const prep = await prepareScalarUpdateWithRbac(c.env.DB, schema, col, id, data, ctx);
+        stmts.push(prep.statement);
+        meta.push({ op: "update", collection: col.collection, id });
+      } else if (opType === "delete") {
+        if (keyScopes && !hasCollectionScope(keyScopes, col.collection, "delete")) {
+          throw new HttpError(403, "FORBIDDEN", `Missing delete scope for "${col.collection}".`);
+        }
+        const id = rawOp.id as string | number;
+        const stmt = await prepareDeleteWithRbac(c.env.DB, schema, col, id, ctx);
+        stmts.push(stmt);
+        meta.push({ op: "delete", collection: col.collection, id });
+      } else {
+        throw new HttpError(400, "FAILED_VALIDATION", `Unsupported batch op "${opType}".`);
+      }
+    }
+
+    const results = await c.env.DB.batch<Record<string, unknown>>(stmts);
+    const out = meta.map((m, idx) =>
+      m.op === "delete"
+        ? { op: "delete", collection: m.collection, id: m.id, deleted: true }
+        : { op: m.op, collection: m.collection, data: results[idx]?.results?.[0] ?? null }
+    );
+    return { count: out.length, results: out };
   }
 
   throw new HttpError(400, "UNKNOWN_TOOL", `Unhandled tool "${toolName}".`);

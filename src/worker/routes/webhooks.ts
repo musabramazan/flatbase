@@ -366,3 +366,42 @@ webhookRoutes.post("/:id/test", async (c) => {
 
   return c.json({ data: delivery });
 });
+
+webhookRoutes.post("/:id/deliveries/:deliveryId/retry", async (c) => {
+  const id = c.req.param("id");
+  const deliveryId = c.req.param("deliveryId");
+
+  const [hook, prior] = await Promise.all([
+    c.env.DB.prepare("SELECT * FROM _cms_webhooks WHERE id = ?")
+      .bind(id)
+      .first<RawWebhookRow>(),
+    c.env.DB.prepare("SELECT * FROM _cms_webhook_deliveries WHERE id = ? AND webhook_id = ?")
+      .bind(deliveryId, id)
+      .first<RawDeliveryRow>(),
+  ]);
+
+  if (!hook) {
+    throw new HttpError(404, "NOT_FOUND", `Webhook "${id}" not found.`);
+  }
+  if (!prior) {
+    throw new HttpError(404, "NOT_FOUND", `Delivery "${deliveryId}" not found.`);
+  }
+
+  const rawAction = prior.event.split(".").pop() ?? "create";
+  const action = (
+    ["create", "update", "delete", "upload", "ddl"].includes(rawAction) ? rawAction : "create"
+  ) as "create" | "update" | "delete" | "upload" | "ddl";
+
+  const retried = await deliverWebhook(c.env.DB, hook, {
+    action,
+    collection: prior.collection,
+    item: prior.item,
+    user: c.get("user"),
+    payload: {
+      retried_from: prior.id,
+      original_created_at: prior.created_at,
+    },
+  });
+
+  return c.json({ data: retried });
+});

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Check, Copy, ExternalLink, KeyRound, Lock, Monitor, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-vue-next";
 import type { ApiKeyType, CmsEnvSecret, CmsSettings, CmsTenant, StudioThemePreference } from "@shared/types";
@@ -447,6 +447,110 @@ async function copyKeySecret() {
 
 const activeAnchor = ref<string>("sec-workspace");
 
+// Phase 11 — Backups & Active Sessions
+interface BackupItem {
+  key: string;
+  size: number;
+  uploaded: string;
+  version: string | null;
+  collections: number;
+  rows: number;
+}
+interface SessionItem {
+  id: string;
+  user_id: string;
+  user_email: string | null;
+  ip: string | null;
+  user_agent: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+const backups = ref<BackupItem[]>([]);
+const backupsStorageEnabled = ref(true);
+const loadingBackups = ref(false);
+const creatingBackup = ref(false);
+const backupError = ref<string | null>(null);
+
+const sessions = ref<SessionItem[]>([]);
+const loadingSessions = ref(false);
+const sessionError = ref<string | null>(null);
+
+async function fetchBackups() {
+  if (!isAdmin.value) return;
+  loadingBackups.value = true;
+  backupError.value = null;
+  try {
+    const res = await apiFetch<{ data: BackupItem[]; meta?: { storage_enabled?: boolean } }>("/api/backups");
+    backups.value = res.data;
+    backupsStorageEnabled.value = res.meta?.storage_enabled !== false;
+  } catch (err) {
+    backupError.value = err instanceof Error ? err.message : "Failed to load backups.";
+  } finally {
+    loadingBackups.value = false;
+  }
+}
+
+async function handleCreateBackup() {
+  if (creatingBackup.value) return;
+  creatingBackup.value = true;
+  backupError.value = null;
+  try {
+    await apiFetch("/api/backups", { method: "POST" });
+    await fetchBackups();
+  } catch (err) {
+    backupError.value = err instanceof Error ? err.message : "Failed to create backup.";
+  } finally {
+    creatingBackup.value = false;
+  }
+}
+
+async function handleDeleteBackup(key: string) {
+  backupError.value = null;
+  try {
+    await apiFetch(`/api/backups/${encodeURIComponent(key)}`, { method: "DELETE" });
+    await fetchBackups();
+  } catch (err) {
+    backupError.value = err instanceof Error ? err.message : "Failed to delete backup.";
+  }
+}
+
+async function fetchSessions() {
+  loadingSessions.value = true;
+  sessionError.value = null;
+  try {
+    const res = await apiFetch<{ data: SessionItem[] }>(
+      isAdmin.value ? "/api/auth/sessions?all=1" : "/api/auth/sessions"
+    );
+    sessions.value = res.data;
+  } catch (err) {
+    sessionError.value = err instanceof Error ? err.message : "Failed to load sessions.";
+  } finally {
+    loadingSessions.value = false;
+  }
+}
+
+async function handleRevokeSession(id: string) {
+  sessionError.value = null;
+  try {
+    await apiFetch(`/api/auth/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await fetchSessions();
+  } catch (err) {
+    sessionError.value = err instanceof Error ? err.message : "Failed to revoke session.";
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+onMounted(() => {
+  fetchBackups().catch(() => {});
+  fetchSessions().catch(() => {});
+});
+
 const scrollspyItems = computed(() =>
   isTokensSection.value
     ? [
@@ -459,6 +563,8 @@ const scrollspyItems = computed(() =>
         { id: "sec-workspace", label: "Workspace Identity" },
         { id: "sec-appearance", label: "Appearance & Themes" },
         { id: "sec-runtime", label: "Runtime & System" },
+        ...(isAdmin.value ? [{ id: "sec-backups", label: "D1 Backups (R2)" }] : []),
+        { id: "sec-sessions", label: "Active Sessions" },
       ]
 );
 
@@ -892,6 +998,122 @@ async function copyText(text: string, target: "token" | "curl") {
               <span>/cdn-cgi/local/explorer</span>
               <ExternalLink class="h-3 w-3" />
             </a>
+          </div>
+        </div>
+      </Card>
+
+      <!-- D1 Backups (R2) -->
+      <Card v-if="isAdmin" id="sec-backups" class="scroll-mt-6 overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-5 py-3.5">
+          <div>
+            <h2 class="text-[14px] font-semibold text-ink">D1 Backups (R2)</h2>
+            <p class="mt-0.5 text-xs text-muted">
+              Snapshot all user collections and schema to Cloudflare R2 for disaster recovery.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            :disabled="creatingBackup || !backupsStorageEnabled"
+            @click="handleCreateBackup"
+          >
+            {{ creatingBackup ? "Snapshotting..." : "Create Snapshot" }}
+          </Button>
+        </div>
+
+        <div class="p-5">
+          <div
+            v-if="backupError"
+            class="mb-3 rounded-[6px] border border-negative-border bg-negative-bg px-3 py-2 text-xs text-negative-ink"
+          >
+            {{ backupError }}
+          </div>
+          <div v-if="!backupsStorageEnabled" class="text-xs text-muted">
+            R2 storage binding (<code>STORAGE</code>) is not configured on this Worker.
+          </div>
+          <div v-else-if="loadingBackups" class="text-xs text-muted">Loading snapshots...</div>
+          <div v-else-if="backups.length === 0" class="text-xs text-muted">
+            No snapshots created yet. Click "Create Snapshot" to save a portable JSON backup to R2.
+          </div>
+          <div v-else class="divide-y divide-rule rounded-[6px] border border-line">
+            <div
+              v-for="b in backups"
+              :key="b.key"
+              class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+            >
+              <div class="min-w-0">
+                <p class="truncate font-mono font-medium text-ink">{{ b.key }}</p>
+                <p class="text-[11px] text-faint">
+                  {{ b.collections }} collections · {{ b.rows }} rows · {{ formatBytes(b.size) }}
+                </p>
+              </div>
+              <div class="flex items-center gap-2">
+                <a
+                  :href="`/api/backups/${encodeURIComponent(b.key)}/download`"
+                  class="rounded-[5px] border border-line px-2 py-1 text-[11px] font-medium text-ink hover:bg-raised"
+                >
+                  Download
+                </a>
+                <button
+                  type="button"
+                  class="rounded-[5px] px-2 py-1 text-[11px] text-negative-ink hover:bg-negative-bg"
+                  @click="handleDeleteBackup(b.key)"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <!-- Active Sessions -->
+      <Card id="sec-sessions" class="scroll-mt-6 overflow-hidden">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-5 py-3.5">
+          <div>
+            <h2 class="text-[14px] font-semibold text-ink">Active Sessions</h2>
+            <p class="mt-0.5 text-xs text-muted">
+              Inspect and revoke active refresh sessions{{ isAdmin ? " across the workspace" : "" }}.
+            </p>
+          </div>
+          <Button size="sm" variant="outline" :disabled="loadingSessions" @click="fetchSessions">
+            Refresh
+          </Button>
+        </div>
+
+        <div class="p-5">
+          <div
+            v-if="sessionError"
+            class="mb-3 rounded-[6px] border border-negative-border bg-negative-bg px-3 py-2 text-xs text-negative-ink"
+          >
+            {{ sessionError }}
+          </div>
+          <div v-if="loadingSessions" class="text-xs text-muted">Loading active sessions...</div>
+          <div v-else-if="sessions.length === 0" class="text-xs text-muted">
+            No active refresh sessions found.
+          </div>
+          <div v-else class="divide-y divide-rule rounded-[6px] border border-line">
+            <div
+              v-for="s in sessions"
+              :key="s.id"
+              class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+            >
+              <div class="min-w-0">
+                <p class="truncate font-medium text-ink">
+                  {{ s.user_email || s.user_id }}
+                  <span v-if="s.ip" class="ml-1.5 font-mono text-[11px] text-faint">{{ s.ip }}</span>
+                </p>
+                <p class="truncate text-[11px] text-faint">
+                  {{ s.user_agent || "Unknown client" }} · expires {{ formatKeyDate(s.expires_at) }}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="rounded-[5px] px-2 py-1 text-[11px] text-negative-ink hover:bg-negative-bg"
+                @click="handleRevokeSession(s.id)"
+              >
+                Revoke
+              </button>
+            </div>
           </div>
         </div>
       </Card>

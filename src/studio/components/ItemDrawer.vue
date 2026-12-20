@@ -48,6 +48,56 @@ const m2mInitialMap = reactive<Record<string, Map<string, string | number>>>({})
 
 const saving = ref(false);
 const errorMessage = ref<string | null>(null);
+const itemEtag = ref<string | null>(null);
+const conflictDetected = ref(false);
+
+async function fetchLatestWithEtag(populateForm = false) {
+  if (!isEdit.value || !props.collection.primaryKey || !props.item) {
+    itemEtag.value = null;
+    return;
+  }
+  const pk = props.item[props.collection.primaryKey];
+  if (pk === undefined || pk === null) return;
+  try {
+    const token = localStorage.getItem("yunus_access_token");
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(
+      `/api/items/${encodeURIComponent(props.collection.collection)}/${encodeURIComponent(String(pk))}`,
+      { headers, credentials: "include" }
+    );
+    const etag = res.headers.get("ETag");
+    if (etag) itemEtag.value = etag;
+    if (populateForm && res.ok) {
+      const json = (await res.json()) as { data?: Record<string, unknown> };
+      if (json.data) {
+        populateFormFromRecord(json.data);
+      }
+      conflictDetected.value = false;
+      errorMessage.value = null;
+    }
+  } catch {
+    // Non-fatal: fallback to saving without ETag if lookup fails
+  }
+}
+
+function populateFormFromRecord(record: Record<string, unknown>) {
+  for (const field of props.collection.fields) {
+    const val = record[field.name];
+    if (field.dataType === "boolean") {
+      form[field.name] = Boolean(val);
+    } else if (
+      (field.dataType === "json" || field.interface === "json") &&
+      val !== null &&
+      val !== undefined &&
+      typeof val !== "string"
+    ) {
+      form[field.name] = JSON.stringify(val, null, 2);
+    } else {
+      form[field.name] = val ?? null;
+    }
+  }
+}
 
 const drawerTab = ref<"details" | "history">("details");
 const revisions = ref<CmsRevision[]>([]);
@@ -254,6 +304,8 @@ watch(
   () => {
     if (!props.open) return;
     errorMessage.value = null;
+    conflictDetected.value = false;
+    itemEtag.value = null;
     drawerTab.value = "details";
     expandedRevisionIds.value = new Set();
 
@@ -261,24 +313,21 @@ watch(
       delete form[key];
     }
 
-    for (const field of props.collection.fields) {
-      if (props.item) {
-        const val = props.item[field.name];
-        if (field.dataType === "boolean") {
-          form[field.name] = Boolean(val);
-        } else {
-          form[field.name] = val ?? null;
-        }
-      } else if (!field.isAutoIncrement) {
-        if (
-          props.initialValues &&
-          Object.prototype.hasOwnProperty.call(props.initialValues, field.name) &&
-          field.name !== "created_at" &&
-          field.name !== "updated_at"
-        ) {
-          form[field.name] = props.initialValues[field.name];
-        } else {
-          form[field.name] = parseDefaultValue(field);
+    if (props.item) {
+      populateFormFromRecord(props.item);
+    } else {
+      for (const field of props.collection.fields) {
+        if (!field.isAutoIncrement) {
+          if (
+            props.initialValues &&
+            Object.prototype.hasOwnProperty.call(props.initialValues, field.name) &&
+            field.name !== "created_at" &&
+            field.name !== "updated_at"
+          ) {
+            form[field.name] = props.initialValues[field.name];
+          } else {
+            form[field.name] = parseDefaultValue(field);
+          }
         }
       }
     }
@@ -287,6 +336,7 @@ watch(
     loadM2MRelations().catch(() => {});
     if (isEdit.value) {
       loadRevisions().catch(() => {});
+      fetchLatestWithEtag(false).catch(() => {});
     } else {
       revisions.value = [];
     }
@@ -383,16 +433,22 @@ function buildPayload(): Record<string, unknown> {
   return payload;
 }
 
-async function handleSave() {
+async function handleSave(forceOverwrite = false) {
   if (saving.value) return;
   saving.value = true;
   errorMessage.value = null;
+  conflictDetected.value = false;
   try {
     const payload = buildPayload();
     if (isEdit.value && props.collection.primaryKey) {
       const pk = props.item![props.collection.primaryKey];
+      const headers: Record<string, string> = {};
+      if (!forceOverwrite && itemEtag.value) {
+        headers["If-Match"] = itemEtag.value;
+      }
       await apiFetch(`/api/items/${props.collection.collection}/${String(pk)}`, {
         method: "PATCH",
+        headers,
         body: JSON.stringify(payload),
       });
     } else {
@@ -404,10 +460,16 @@ async function handleSave() {
     emit("update:open", false);
     emit("saved");
   } catch (err) {
-    errorMessage.value =
-      err instanceof ApiError || err instanceof Error
-        ? err.message
-        : "Failed to save item.";
+    if (err instanceof ApiError && err.status === 412) {
+      conflictDetected.value = true;
+      errorMessage.value =
+        "This item was modified concurrently by another user or agent. Reload the latest version or force overwrite.";
+    } else {
+      errorMessage.value =
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : "Failed to save item.";
+    }
   } finally {
     saving.value = false;
   }
@@ -552,12 +614,30 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
       </div>
     </div>
 
-    <form v-show="!isEdit || drawerTab === 'details'" id="item-editor-form" class="space-y-4" @submit.prevent="handleSave">
+    <form v-show="!isEdit || drawerTab === 'details'" id="item-editor-form" class="space-y-4" @submit.prevent="handleSave(false)">
       <div
         v-if="errorMessage"
-        class="rounded-[6px] border border-negative-border bg-negative-bg px-3 py-2 text-xs text-negative-ink"
+        class="space-y-2 rounded-[6px] border border-negative-border bg-negative-bg px-3 py-2 text-xs text-negative-ink"
       >
-        {{ errorMessage }}
+        <p>{{ errorMessage }}</p>
+        <div v-if="conflictDetected" class="flex flex-wrap items-center gap-2 pt-0.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            @click="fetchLatestWithEtag(true)"
+          >
+            Reload latest
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            @click="handleSave(true)"
+          >
+            Force overwrite
+          </Button>
+        </div>
       </div>
 
       <div v-for="field in editableFields" :key="field.name" class="space-y-1.5">

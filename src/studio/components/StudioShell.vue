@@ -402,9 +402,9 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
           sidebarCollapsed ? 'lg:w-0 lg:overflow-hidden lg:border-r-0' : 'w-[228px]',
         ]"
       >
-        <!-- Mobile Mode Switcher -->
+        <!-- Mobile Drawer Header (mode switcher only shown below sm where top bar hides it) -->
         <div class="flex items-center justify-between border-b border-rule px-3 py-2.5 lg:hidden">
-          <div class="flex flex-wrap gap-1">
+          <div class="flex flex-wrap gap-1 sm:hidden">
             <RouterLink
               v-for="mode in topModes"
               :key="mode.key"
@@ -417,9 +417,13 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
               {{ mode.label }}
             </RouterLink>
           </div>
+          <span class="hidden text-[12px] font-medium capitalize text-muted sm:inline">
+            {{ activeMode }}
+          </span>
           <button
             type="button"
             class="rounded-[4px] p-1 text-muted hover:text-ink"
+            aria-label="Close navigation"
             @click="mobileOpen = false"
           >
             <X class="h-4 w-4" />

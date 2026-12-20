@@ -516,3 +516,58 @@ authRoutes.post("/token", requireAuth, async (c) => {
 
   return c.json({ data: { token: rawToken } });
 });
+
+authRoutes.get("/sessions", requireAuth, async (c) => {
+  const user = c.get("user")!;
+  const showAll = user.admin_access && c.req.query("all") === "1";
+  const hasGrace = await hasRotationGraceColumns(c.env.DB);
+  const activeClause = hasGrace
+    ? "s.expires_at > datetime('now') AND s.rotated_at IS NULL"
+    : "s.expires_at > datetime('now')";
+
+  const sql = showAll
+    ? `SELECT s.id, s.user_id, u.email AS user_email, s.ip, s.user_agent, s.expires_at, s.created_at
+       FROM _cms_sessions s
+       LEFT JOIN _cms_users u ON u.id = s.user_id
+       WHERE ${activeClause}
+       ORDER BY s.created_at DESC
+       LIMIT 100`
+    : `SELECT s.id, s.user_id, u.email AS user_email, s.ip, s.user_agent, s.expires_at, s.created_at
+       FROM _cms_sessions s
+       LEFT JOIN _cms_users u ON u.id = s.user_id
+       WHERE s.user_id = ? AND ${activeClause}
+       ORDER BY s.created_at DESC
+       LIMIT 50`;
+
+  const res = showAll
+    ? await c.env.DB.prepare(sql).all()
+    : await c.env.DB.prepare(sql).bind(user.id).all();
+
+  return c.json({ data: res.results ?? [] });
+});
+
+authRoutes.delete("/sessions/:id", requireAuth, async (c) => {
+  const user = c.get("user")!;
+  const sessionId = c.req.param("id");
+  const existing = await c.env.DB.prepare("SELECT id, user_id FROM _cms_sessions WHERE id = ?")
+    .bind(sessionId)
+    .first<{ id: string; user_id: string }>();
+
+  if (!existing) {
+    throw new HttpError(404, "ITEM_NOT_FOUND", `Session "${sessionId}" not found.`);
+  }
+  if (!user.admin_access && existing.user_id !== user.id) {
+    throw new HttpError(403, "FORBIDDEN", "You can only revoke your own sessions.");
+  }
+
+  await c.env.DB.prepare("DELETE FROM _cms_sessions WHERE id = ?").bind(sessionId).run();
+  return c.json({ data: { id: sessionId, revoked: true } });
+});
+
+authRoutes.delete("/sessions", requireAuth, async (c) => {
+  const user = c.get("user")!;
+  const res = await c.env.DB.prepare("DELETE FROM _cms_sessions WHERE user_id = ?")
+    .bind(user.id)
+    .run();
+  return c.json({ data: { revoked: res.meta?.changes ?? 0 } });
+});
