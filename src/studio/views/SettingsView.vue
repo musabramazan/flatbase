@@ -445,6 +445,39 @@ async function copyKeySecret() {
   }, 1500);
 }
 
+const activeAnchor = ref<string>("sec-workspace");
+
+const scrollspyItems = computed(() =>
+  isTokensSection.value
+    ? [
+        { id: "sec-keys", label: "Scoped & Publishable Keys" },
+        ...(isAdmin.value ? [{ id: "sec-secrets", label: "Encrypted Secrets" }] : []),
+        { id: "sec-static-token", label: "Personal Static Token" },
+        { id: "sec-mcp", label: "MCP Server" },
+      ]
+    : [
+        { id: "sec-workspace", label: "Workspace Identity" },
+        { id: "sec-appearance", label: "Appearance & Themes" },
+        { id: "sec-runtime", label: "Runtime & System" },
+      ]
+);
+
+watch(
+  isTokensSection,
+  (tokens) => {
+    activeAnchor.value = tokens ? "sec-keys" : "sec-workspace";
+  },
+  { immediate: true }
+);
+
+function scrollToSection(id: string) {
+  activeAnchor.value = id;
+  const el = document.getElementById(id);
+  if (el) {
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
 function formatKeyDate(iso: string | null): string {
   if (!iso) return "Never";
   return iso.slice(0, 10);
@@ -521,9 +554,27 @@ async function copyText(text: string, target: "token" | "curl") {
       </button>
     </div>
 
-    <!-- General Settings -->
-    <div v-if="!isTokensSection" class="max-w-3xl space-y-5">
-      <Card class="overflow-hidden">
+    <!-- General Settings with Sticky Scrollspy Rail -->
+    <div v-if="!isTokensSection" class="grid gap-8 lg:grid-cols-[190px_minmax(0,1fr)] lg:items-start">
+      <nav aria-label="General settings sections" class="hidden space-y-0.5 lg:sticky lg:top-6 lg:block">
+        <button
+          v-for="item in scrollspyItems"
+          :key="item.id"
+          type="button"
+          :class="[
+            'flex w-full cursor-pointer items-center rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors',
+            activeAnchor === item.id
+              ? 'bg-subtle font-medium text-ink shadow-[inset_2px_0_0_var(--accent)]'
+              : 'text-muted hover:bg-subtle hover:text-ink',
+          ]"
+          @click="scrollToSection(item.id)"
+        >
+          {{ item.label }}
+        </button>
+      </nav>
+
+      <div class="max-w-3xl space-y-5">
+      <Card id="sec-workspace" class="scroll-mt-6 overflow-hidden">
         <div class="border-b border-rule px-5 py-3.5">
           <h2 class="text-[14px] font-semibold text-ink">Workspace Identity</h2>
           <p class="mt-0.5 text-xs text-muted">
@@ -557,7 +608,7 @@ async function copyText(text: string, target: "token" | "curl") {
         </form>
       </Card>
 
-      <Card class="overflow-hidden">
+      <Card id="sec-appearance" class="scroll-mt-6 overflow-hidden">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-5 py-3.5">
           <div>
             <h2 class="text-[14px] font-semibold text-ink">Appearance &amp; Themes</h2>
@@ -742,7 +793,7 @@ async function copyText(text: string, target: "token" | "curl") {
         </div>
       </Card>
 
-      <Card class="overflow-hidden">
+      <Card id="sec-runtime" class="scroll-mt-6 overflow-hidden">
         <div class="border-b border-rule px-5 py-3.5">
           <h2 class="text-[14px] font-semibold text-ink">Cloudflare Runtime &amp; Endpoints</h2>
           <p class="mt-0.5 text-xs text-muted">
@@ -844,12 +895,31 @@ async function copyText(text: string, target: "token" | "curl") {
           </div>
         </div>
       </Card>
+      </div>
     </div>
 
-    <!-- API Tokens Section -->
-    <div v-else class="max-w-3xl space-y-5">
+    <!-- API Tokens Section with Sticky Scrollspy Rail -->
+    <div v-else class="grid gap-8 lg:grid-cols-[190px_minmax(0,1fr)] lg:items-start">
+      <nav aria-label="API token sections" class="hidden space-y-0.5 lg:sticky lg:top-6 lg:block">
+        <button
+          v-for="item in scrollspyItems"
+          :key="item.id"
+          type="button"
+          :class="[
+            'flex w-full cursor-pointer items-center rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors',
+            activeAnchor === item.id
+              ? 'bg-subtle font-medium text-ink shadow-[inset_2px_0_0_var(--accent)]'
+              : 'text-muted hover:bg-subtle hover:text-ink',
+          ]"
+          @click="scrollToSection(item.id)"
+        >
+          {{ item.label }}
+        </button>
+      </nav>
+
+      <div class="max-w-3xl space-y-5">
       <!-- Scoped API Keys -->
-      <Card class="overflow-hidden">
+      <Card id="sec-keys" class="scroll-mt-6 overflow-hidden">
         <div class="border-b border-rule px-5 py-3.5">
           <h2 class="text-[14px] font-semibold text-ink">Scoped API Keys</h2>
           <p class="mt-0.5 text-xs text-muted">
@@ -1084,7 +1154,7 @@ async function copyText(text: string, target: "token" | "curl") {
       </Card>
 
       <!-- Encrypted Flow & Integration Secrets (Admin only) -->
-      <Card v-if="isAdmin" class="overflow-hidden">
+      <Card v-if="isAdmin" id="sec-secrets" class="scroll-mt-6 overflow-hidden">
         <div class="border-b border-rule px-5 py-3.5">
           <div class="flex items-center gap-2">
             <Lock class="h-4 w-4 text-accent" />
@@ -1192,7 +1262,7 @@ async function copyText(text: string, target: "token" | "curl") {
         </div>
       </Card>
 
-      <Card class="overflow-hidden">
+      <Card id="sec-static-token" class="scroll-mt-6 overflow-hidden">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-5 py-3.5">
           <div>
             <h2 class="text-[14px] font-semibold text-ink">Personal Static Token</h2>
@@ -1271,7 +1341,7 @@ async function copyText(text: string, target: "token" | "curl") {
       </Card>
 
       <!-- Native MCP Server Card (Phase 9) -->
-      <Card class="overflow-hidden">
+      <Card id="sec-mcp" class="scroll-mt-6 overflow-hidden">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-5 py-3.5">
           <div>
             <div class="flex items-center gap-2">
@@ -1328,6 +1398,7 @@ async function copyText(text: string, target: "token" | "curl") {
           </div>
         </div>
       </Card>
+      </div>
     </div>
   </div>
 </template>

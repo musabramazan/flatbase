@@ -29,6 +29,7 @@ import Badge from "@/components/ui/Badge.vue";
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import Select from "@/components/ui/Select.vue";
+import SplitPane from "@/components/ui/SplitPane.vue";
 
 interface RecentRequestEntry {
   id: string;
@@ -707,10 +708,17 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
       {{ sendError }}
     </div>
 
-    <!-- Main Workbench Grid -->
-    <div class="grid gap-5 lg:grid-cols-12">
+    <!-- Main Workbench Split Pane -->
+    <SplitPane
+      direction="horizontal"
+      :initial-ratio="50"
+      :min-ratio="30"
+      :max-ratio="70"
+      storage-key="yunus:sandbox-split"
+    >
+      <template #first>
       <!-- Left: Request / Query Builder -->
-      <Card class="overflow-hidden lg:col-span-6">
+      <Card class="h-full overflow-hidden">
         <div
           class="flex items-center justify-between border-b border-rule bg-subtle px-4 py-2.5 text-xs text-muted"
         >
@@ -1091,9 +1099,11 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
           </div>
         </div>
       </Card>
+      </template>
 
+      <template #second>
       <!-- Right: Response & Snippets -->
-      <Card class="flex flex-col overflow-hidden lg:col-span-6">
+      <Card class="flex h-full flex-col overflow-hidden">
         <div
           class="flex flex-wrap items-center justify-between gap-2 border-b border-rule bg-subtle px-4 py-2"
         >
@@ -1213,7 +1223,8 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
           </table>
         </div>
       </Card>
-    </div>
+      </template>
+    </SplitPane>
 
     <!-- Recent Requests Bar -->
     <Card v-if="recentRequests.length > 0" class="overflow-hidden">

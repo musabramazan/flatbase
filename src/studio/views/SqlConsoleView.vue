@@ -7,6 +7,7 @@ import { useSchemaStore } from "@/stores/schema";
 import Badge from "@/components/ui/Badge.vue";
 import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
+import SplitPane from "@/components/ui/SplitPane.vue";
 import Switch from "@/components/ui/Switch.vue";
 
 const schemaStore = useSchemaStore();
@@ -137,89 +138,107 @@ function formatCell(val: unknown): string {
       </button>
     </div>
 
-    <!-- SQL Editor Card -->
-    <Card class="overflow-hidden">
-      <div class="flex items-center justify-between border-b border-rule bg-subtle px-4 py-2 text-xs text-muted">
-        <span class="flex items-center gap-1.5 font-mono">
-          <Terminal class="h-3.5 w-3.5 text-accent" />
-          <span>yunus-db</span>
-        </span>
-        <span class="text-[11px] text-faint">
-          {{ readOnly ? "SELECT / PRAGMA / WITH / EXPLAIN only" : "All SQL & DDL statements enabled" }}
-        </span>
-      </div>
-      <textarea
-        v-model="sqlText"
-        rows="7"
-        spellcheck="false"
-        placeholder="SELECT * FROM posts LIMIT 25;"
-        class="block w-full resize-y bg-surface p-4 font-mono text-[13px] leading-relaxed text-ink placeholder:text-faint focus:outline-none"
-        @keydown.meta.enter.prevent="runQuery"
-        @keydown.ctrl.enter.prevent="runQuery"
-      />
-    </Card>
-
-    <div
-      v-if="error"
-      class="rounded-[6px] border border-negative-border bg-negative-bg px-4 py-2.5 font-mono text-xs text-negative-ink"
+    <!-- Resizable SQL Editor & Results Split Pane -->
+    <SplitPane
+      direction="vertical"
+      :initial-ratio="42"
+      :min-ratio="22"
+      :max-ratio="75"
+      storage-key="yunus:sql-split"
+      class="h-[calc(100vh-235px)] min-h-[520px]"
     >
-      {{ error }}
-    </div>
+      <template #first>
+        <Card class="flex h-full flex-col overflow-hidden">
+          <div class="flex shrink-0 items-center justify-between border-b border-rule bg-subtle px-4 py-2 text-xs text-muted">
+            <span class="flex items-center gap-1.5 font-mono">
+              <Terminal class="h-3.5 w-3.5 text-accent" />
+              <span>yunus-db</span>
+            </span>
+            <span class="text-[11px] text-faint">
+              {{ readOnly ? "SELECT / PRAGMA / WITH / EXPLAIN only" : "All SQL & DDL statements enabled" }}
+            </span>
+          </div>
+          <textarea
+            v-model="sqlText"
+            spellcheck="false"
+            placeholder="SELECT * FROM posts LIMIT 25;"
+            class="block min-h-0 w-full flex-1 resize-none bg-surface p-4 font-mono text-[13px] leading-relaxed text-ink placeholder:text-faint focus:outline-none"
+            @keydown.meta.enter.prevent="runQuery"
+            @keydown.ctrl.enter.prevent="runQuery"
+          />
+        </Card>
+      </template>
 
-    <!-- Result Table -->
-    <Card v-if="result" class="overflow-hidden">
-      <div
-        class="flex flex-wrap items-center justify-between gap-3 border-b border-rule bg-subtle px-4 py-2.5 text-xs text-muted"
-      >
-        <div class="flex flex-wrap items-center gap-3 tabular-nums">
-          <span>
-            <strong class="font-medium text-ink">{{ result.rows.length }}</strong> rows
-          </span>
-          <span class="text-control">·</span>
-          <span>{{ result.meta.durationMs }} ms</span>
-          <span class="text-control">·</span>
-          <span>{{ result.meta.rowsRead }} read / {{ result.meta.rowsWritten }} written</span>
-          <Badge v-if="result.meta.schemaRefreshed" variant="accent">Schema refreshed</Badge>
+      <template #second>
+        <div class="flex h-full flex-col gap-3 overflow-hidden">
+          <div
+            v-if="error"
+            class="shrink-0 rounded-[6px] border border-negative-border bg-negative-bg px-4 py-2.5 font-mono text-xs text-negative-ink"
+          >
+            {{ error }}
+          </div>
+
+          <!-- Result Table -->
+          <Card v-if="result" class="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div
+              class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-rule bg-subtle px-4 py-2.5 text-xs text-muted"
+            >
+              <div class="flex flex-wrap items-center gap-3 tabular-nums">
+                <span>
+                  <strong class="font-medium text-ink">{{ result.rows.length }}</strong> rows
+                </span>
+                <span class="text-control">·</span>
+                <span>{{ result.meta.durationMs }} ms</span>
+                <span class="text-control">·</span>
+                <span>{{ result.meta.rowsRead }} read / {{ result.meta.rowsWritten }} written</span>
+                <Badge v-if="result.meta.schemaRefreshed" variant="accent">Schema refreshed</Badge>
+              </div>
+
+              <Button v-if="result.rows.length > 0" variant="outline" size="sm" @click="copyResultsJson">
+                <Check v-if="copiedJson" class="h-3 w-3 text-positive" />
+                <Copy v-else class="h-3 w-3" />
+                <span>{{ copiedJson ? "Copied" : "Copy JSON" }}</span>
+              </Button>
+            </div>
+
+            <div v-if="result.columns.length > 0" class="min-h-0 flex-1 overflow-auto">
+              <table class="w-full border-collapse text-left text-[12.5px]">
+                <thead class="sticky top-0 z-10">
+                  <tr class="h-8 border-b border-rule bg-surface text-[11px] font-medium text-faint">
+                    <th
+                      v-for="col in result.columns"
+                      :key="col"
+                      class="whitespace-nowrap px-3 font-mono font-medium"
+                    >
+                      {{ col }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-rule">
+                  <tr v-for="(row, idx) in result.rows" :key="idx" class="h-9 transition-colors hover:bg-subtle">
+                    <td
+                      v-for="col in result.columns"
+                      :key="col"
+                      class="max-w-[320px] truncate whitespace-nowrap px-3 font-mono text-xs tabular-nums"
+                    >
+                      <span v-if="row[col] === null" class="text-faint">NULL</span>
+                      <span v-else class="text-ink">{{ formatCell(row[col]) }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div v-else class="px-4 py-6 text-center text-xs text-muted">
+              Statement executed cleanly ({{ result.meta.changes }} changes).
+            </div>
+          </Card>
+
+          <Card v-else-if="!error" class="flex min-h-0 flex-1 items-center justify-center p-8 text-xs text-faint">
+            Run a query (⌘↵) to inspect D1 results here. Drag the divider above to resize.
+          </Card>
         </div>
-
-        <Button v-if="result.rows.length > 0" variant="outline" size="sm" @click="copyResultsJson">
-          <Check v-if="copiedJson" class="h-3 w-3 text-positive" />
-          <Copy v-else class="h-3 w-3" />
-          <span>{{ copiedJson ? "Copied" : "Copy JSON" }}</span>
-        </Button>
-      </div>
-
-      <div v-if="result.columns.length > 0" class="overflow-x-auto">
-        <table class="w-full border-collapse text-left text-[12.5px]">
-          <thead>
-            <tr class="sticky top-0 h-8 border-b border-rule bg-surface text-[11px] font-medium text-faint">
-              <th
-                v-for="col in result.columns"
-                :key="col"
-                class="whitespace-nowrap px-3 font-mono font-medium"
-              >
-                {{ col }}
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-rule">
-            <tr v-for="(row, idx) in result.rows" :key="idx" class="h-9 transition-colors hover:bg-subtle">
-              <td
-                v-for="col in result.columns"
-                :key="col"
-                class="max-w-[320px] truncate whitespace-nowrap px-3 font-mono text-xs tabular-nums"
-              >
-                <span v-if="row[col] === null" class="text-faint">NULL</span>
-                <span v-else class="text-ink">{{ formatCell(row[col]) }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div v-else class="px-4 py-6 text-center text-xs text-muted">
-        Statement executed cleanly ({{ result.meta.changes }} changes).
-      </div>
-    </Card>
+      </template>
+    </SplitPane>
   </div>
 </template>

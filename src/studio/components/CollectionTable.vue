@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { RouterLink } from "vue-router";
 import {
   ArrowDown,
   ArrowUp,
@@ -38,6 +37,7 @@ import Button from "@/components/ui/Button.vue";
 import Checkbox from "@/components/ui/Checkbox.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import Select from "@/components/ui/Select.vue";
+import RelationHoverCard from "@/components/RelationHoverCard.vue";
 
 export type RelationLookupMap = Record<
   string,
@@ -186,7 +186,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   <div class="border-t border-rule bg-surface">
     <div class="overflow-x-auto">
       <table class="w-full border-collapse text-left text-[13px]">
-        <thead>
+        <thead class="sticky top-0 z-10">
           <tr class="h-8 border-b border-rule bg-surface text-[11px] font-medium text-faint">
             <th v-if="props.collection.primaryKey" class="w-9 pl-2 pr-1 align-middle">
               <div class="flex items-center">
@@ -235,14 +235,38 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         </thead>
 
         <tbody class="divide-y divide-rule">
-          <tr v-if="props.loading">
-            <td
-              :colspan="activeFields.length + (props.collection.primaryKey ? 2 : 1)"
-              class="px-4 py-12 text-center text-[13px] text-faint"
+          <template v-if="props.loading">
+            <tr
+              v-for="rowIdx in 6"
+              :key="`sk-${rowIdx}`"
+              :class="props.density === 'compact' ? 'h-8' : 'h-10'"
             >
-              Loading records...
-            </td>
-          </tr>
+              <td v-if="props.collection.primaryKey" class="pl-2 pr-1 align-middle">
+                <div class="h-3.5 w-3.5 animate-pulse rounded bg-subtle" />
+              </td>
+              <td
+                v-for="field in activeFields"
+                :key="field.name"
+                class="px-3 align-middle"
+              >
+                <div
+                  :class="[
+                    'h-3 animate-pulse rounded bg-subtle',
+                    field.isPrimaryKey
+                      ? 'w-8'
+                      : field.interface === 'select-dropdown-m2o' || resolveFieldDisplay(field) === 'badge'
+                        ? 'w-20 rounded-full'
+                        : isRightAlignedCol(field)
+                          ? 'ml-auto w-16'
+                          : rowIdx % 2 === 0
+                            ? 'w-32'
+                            : 'w-44',
+                  ]"
+                />
+              </td>
+              <td class="w-16 pr-2" />
+            </tr>
+          </template>
 
           <tr v-else-if="props.items.length === 0">
             <td :colspan="activeFields.length + (props.collection.primaryKey ? 2 : 1)">
@@ -304,17 +328,14 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
                 #{{ item[field.name] }}
               </span>
 
-              <!-- Resolved M2O Foreign Key Chip -->
+              <!-- Resolved M2O Foreign Key Chip with HoverCard Peek -->
               <template v-else-if="field.interface === 'select-dropdown-m2o'">
-                <RouterLink
-                  v-if="resolveRelation(field.name, item[field.name])"
-                  :to="`/content/${resolveRelation(field.name, item[field.name])!.targetCollection}`"
-                  @click.stop
-                  class="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-0.5 text-[11.5px] font-medium text-muted transition-colors hover:border-control hover:text-ink"
-                >
-                  <span class="h-1.5 w-1.5 rounded-full bg-accent" />
-                  <span>{{ resolveRelation(field.name, item[field.name])!.label }}</span>
-                </RouterLink>
+                <RelationHoverCard
+                  v-if="resolveRelation(field.name, item[field.name]) && item[field.name] !== null && item[field.name] !== undefined"
+                  :collection="resolveRelation(field.name, item[field.name])!.targetCollection"
+                  :item-id="item[field.name] as string | number"
+                  :label="resolveRelation(field.name, item[field.name])!.label"
+                />
                 <span v-else class="font-mono text-xs text-faint">
                   {{ item[field.name] ?? "—" }}
                 </span>
