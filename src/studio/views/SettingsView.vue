@@ -470,6 +470,14 @@ const backups = ref<BackupItem[]>([]);
 const backupsStorageEnabled = ref(true);
 const loadingBackups = ref(false);
 const creatingBackup = ref(false);
+const restoringBackupKey = ref<string | null>(null);
+const restorePreview = ref<{
+  key: string;
+  collections: number;
+  totalRows: number;
+  schemaChanges: number;
+} | null>(null);
+const restoreSuccess = ref<string | null>(null);
 const backupError = ref<string | null>(null);
 
 const sessions = ref<SessionItem[]>([]);
@@ -512,6 +520,44 @@ async function handleDeleteBackup(key: string) {
     await fetchBackups();
   } catch (err) {
     backupError.value = err instanceof Error ? err.message : "Failed to delete backup.";
+  }
+}
+
+async function previewRestoreBackup(key: string) {
+  backupError.value = null;
+  restoreSuccess.value = null;
+  try {
+    const res = await apiFetch<{
+      data: { key: string; collections: number; totalRows: number; schemaChanges: number };
+    }>(`/api/backups/${encodeURIComponent(key)}/restore`, {
+      method: "POST",
+      body: JSON.stringify({ dryRun: true }),
+    });
+    restorePreview.value = res.data;
+  } catch (err) {
+    backupError.value = err instanceof Error ? err.message : "Failed to preview backup restore.";
+  }
+}
+
+async function confirmRestoreBackup() {
+  if (!restorePreview.value || restoringBackupKey.value) return;
+  const key = restorePreview.value.key;
+  restoringBackupKey.value = key;
+  backupError.value = null;
+  try {
+    const res = await apiFetch<{
+      data: { restoredCollections: number; restoredRows: number };
+    }>(`/api/backups/${encodeURIComponent(key)}/restore`, {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
+    });
+    restorePreview.value = null;
+    restoreSuccess.value = `Restored ${res.data.restoredRows} rows across ${res.data.restoredCollections} collections from ${key}.`;
+    await schemaStore.fetchSchema(true);
+  } catch (err) {
+    backupError.value = err instanceof Error ? err.message : "Failed to restore backup.";
+  } finally {
+    restoringBackupKey.value = null;
   }
 }
 
@@ -1027,6 +1073,32 @@ async function copyText(text: string, target: "token" | "curl") {
           >
             {{ backupError }}
           </div>
+          <div
+            v-if="restoreSuccess"
+            class="mb-3 rounded-[6px] border border-positive-border bg-positive-bg px-3 py-2 text-xs text-positive-ink"
+          >
+            {{ restoreSuccess }}
+          </div>
+          <div
+            v-if="restorePreview"
+            class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-line-strong bg-subtle px-3.5 py-2.5 text-xs"
+          >
+            <p class="text-ink">
+              Restore <strong class="font-mono">{{ restorePreview.key }}</strong>
+              ({{ restorePreview.collections }} collections, {{ restorePreview.totalRows }} rows,
+              {{ restorePreview.schemaChanges }} additive schema changes)?
+            </p>
+            <div class="flex items-center gap-2">
+              <Button size="sm" variant="outline" @click="restorePreview = null">Cancel</Button>
+              <Button
+                size="sm"
+                :disabled="Boolean(restoringBackupKey)"
+                @click="confirmRestoreBackup"
+              >
+                {{ restoringBackupKey ? "Restoring..." : "Confirm Restore" }}
+              </Button>
+            </div>
+          </div>
           <div v-if="!backupsStorageEnabled" class="text-xs text-muted">
             R2 storage binding (<code>STORAGE</code>) is not configured on this Worker.
           </div>
@@ -1047,6 +1119,13 @@ async function copyText(text: string, target: "token" | "curl") {
                 </p>
               </div>
               <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  class="rounded-[5px] border border-line px-2 py-1 text-[11px] font-medium text-ink hover:bg-raised"
+                  @click="previewRestoreBackup(b.key)"
+                >
+                  Restore
+                </button>
                 <a
                   :href="`/api/backups/${encodeURIComponent(b.key)}/download`"
                   class="rounded-[5px] border border-line px-2 py-1 text-[11px] font-medium text-ink hover:bg-raised"

@@ -68,6 +68,7 @@ const form = reactive({
 const deliveriesOpen = ref(false);
 const deliveriesHook = ref<CmsWebhook | null>(null);
 const deliveries = ref<CmsWebhookDelivery[]>([]);
+const retryingDeliveryId = ref<string | null>(null);
 const loadingDeliveries = ref(false);
 
 const availableCollections = computed(() => {
@@ -289,6 +290,23 @@ async function openDeliveries(hook: CmsWebhook) {
     deliveries.value = [];
   } finally {
     loadingDeliveries.value = false;
+  }
+}
+async function retryDelivery(del: CmsWebhookDelivery) {
+  if (!deliveriesHook.value || retryingDeliveryId.value) return;
+  retryingDeliveryId.value = del.id;
+  error.value = null;
+  try {
+    const res = await apiFetch<{ data: CmsWebhookDelivery }>(
+      `/api/webhooks/${encodeURIComponent(deliveriesHook.value.id)}/deliveries/${encodeURIComponent(del.id)}/retry`,
+      { method: "POST" }
+    );
+    deliveries.value = [res.data, ...deliveries.value];
+  } catch (err) {
+    error.value =
+      err instanceof ApiError || err instanceof Error ? err.message : "Failed to retry delivery.";
+  } finally {
+    retryingDeliveryId.value = null;
   }
 }
 </script>
@@ -591,7 +609,17 @@ async function openDeliveries(hook: CmsWebhook) {
               </Badge>
               <span class="font-mono font-medium text-ink">{{ del.event }}</span>
             </div>
-            <span class="tabular-nums text-[11px] text-faint">{{ del.duration_ms }} ms</span>
+            <div class="flex items-center gap-2">
+              <span class="tabular-nums text-[11px] text-faint">{{ del.duration_ms }} ms</span>
+              <button
+                type="button"
+                class="rounded-[4px] border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-ink transition-colors hover:bg-raised disabled:opacity-50"
+                :disabled="retryingDeliveryId === del.id"
+                @click="retryDelivery(del)"
+              >
+                {{ retryingDeliveryId === del.id ? "Retrying..." : "Retry" }}
+              </button>
+            </div>
           </div>
 
           <p class="font-mono text-[11px] text-faint">{{ del.created_at }}</p>

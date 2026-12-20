@@ -118,6 +118,37 @@ describe("Phase 11 — Day-2 Production Readiness (Backups, Sessions, Webhook Re
     expect(snapshot.format).toBe("yunus-backup-v1");
     expect(snapshot.data.notes[0]?.body).toBe("Backup me");
 
+    // Dry-run restore preview
+    const previewRes = await api(`/api/backups/${encodeURIComponent(created.key)}/restore`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ dryRun: true }),
+    });
+    expect(previewRes.status).toBe(200);
+    const previewData = ((await previewRes.json()) as { data: { dryRun: boolean; totalRows: number } }).data;
+    expect(previewData.dryRun).toBe(true);
+    expect(previewData.totalRows).toBeGreaterThanOrEqual(1);
+
+    // Wipe rows and restore from snapshot
+    await testEnv.DB.prepare("DELETE FROM notes").run();
+    const restoreRes = await api(`/api/backups/${encodeURIComponent(created.key)}/restore`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ confirm: true }),
+    });
+    expect(restoreRes.status).toBe(200);
+    const restoredData = ((await restoreRes.json()) as { data: { restoredRows: number } }).data;
+    expect(restoredData.restoredRows).toBeGreaterThanOrEqual(1);
+
+    const verifyRows = await testEnv.DB.prepare("SELECT body FROM notes").all<{ body: string }>();
+    expect(verifyRows.results?.[0]?.body).toBe("Backup me");
+
     // Path traversal blocked
     const badKey = await api("/api/backups/..%2Fsecret.json/download", {
       headers: { Authorization: `Bearer ${adminToken}` },

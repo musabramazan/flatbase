@@ -666,18 +666,32 @@ async function runBulkImport() {
   let lastError: string | null = null;
 
   try {
-    for (const rawRow of rows) {
-      const payload = coerceImportRow(rawRow, collectionMeta.value);
+    const payloads = rows.map((rawRow) => coerceImportRow(rawRow, collectionMeta.value!));
+    const CHUNK_SIZE = 100;
+
+    for (let i = 0; i < payloads.length; i += CHUNK_SIZE) {
+      const chunk = payloads.slice(i, i + CHUNK_SIZE);
       try {
         await apiFetch(`/api/items/${props.collection}`, {
           method: "POST",
-          body: JSON.stringify(payload),
+          body: JSON.stringify(chunk),
         });
-        imported += 1;
-      } catch (err) {
-        failed += 1;
-        lastError =
-          err instanceof ApiError || err instanceof Error ? err.message : "Row insert failed.";
+        imported += chunk.length;
+      } catch {
+        // Fallback row-by-row on a failing chunk so valid rows still import and exact error is reported
+        for (const payload of chunk) {
+          try {
+            await apiFetch(`/api/items/${props.collection}`, {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            imported += 1;
+          } catch (err) {
+            failed += 1;
+            lastError =
+              err instanceof ApiError || err instanceof Error ? err.message : "Row insert failed.";
+          }
+        }
       }
     }
     importResult.value = { imported, failed, lastError };
