@@ -90,7 +90,8 @@ interface CmsRelationRow {
 const IGNORED_PREFIXES = ["sqlite_", "_cf_"];
 const IGNORED_TABLES = new Set(["d1_migrations", "cf_d1_migrations"]);
 
-let cachedSnapshot: SchemaSnapshot | null = null;
+let cachedUserSnapshot: SchemaSnapshot | null = null;
+let cachedFullSnapshot: SchemaSnapshot | null = null;
 
 export function quoteIdent(identifier: string): string {
   return `"${identifier.replace(/"/g, '""')}"`;
@@ -227,27 +228,57 @@ async function readSchemaVersion(db: D1Database): Promise<number> {
   }
 }
 
-export async function introspectSchema(db: D1Database): Promise<SchemaSnapshot> {
-  const version = await readSchemaVersion(db);
+export async function introspectSchema(
+  db: D1Database,
+  options?: { includeSystem?: boolean; knownVersion?: number }
+): Promise<SchemaSnapshot> {
+  const includeSystem = Boolean(options?.includeSystem);
+  const version = options?.knownVersion ?? (await readSchemaVersion(db));
 
-  const masterRows = await safeAll<SqliteMasterRow>(
-    db,
-    `SELECT name, type, sql
-     FROM sqlite_master
-     WHERE type IN ('table', 'view')
-     ORDER BY name ASC`
-  );
+  // Round-trip 1: fetch sqlite_master + _cms_* metadata in a single D1 batch
+  let masterRows: SqliteMasterRow[] = [];
+  let cmsCollections: CmsCollectionRow[] = [];
+  let cmsFields: CmsFieldRow[] = [];
+  let cmsRelations: CmsRelationRow[] = [];
+
+  try {
+    const [masterRes, colRes, fieldRes, relRes] = await db.batch([
+      db.prepare(
+        `SELECT name, type, sql
+         FROM sqlite_master
+         WHERE type IN ('table', 'view')
+         ORDER BY name ASC`
+      ),
+      db.prepare("SELECT * FROM _cms_collections"),
+      db.prepare("SELECT * FROM _cms_fields"),
+      db.prepare("SELECT * FROM _cms_relations"),
+    ]);
+    masterRows = (masterRes?.results ?? []) as SqliteMasterRow[];
+    cmsCollections = (colRes?.results ?? []) as CmsCollectionRow[];
+    cmsFields = (fieldRes?.results ?? []) as CmsFieldRow[];
+    cmsRelations = (relRes?.results ?? []) as CmsRelationRow[];
+  } catch {
+    // Fallback for bare SQLite DBs before _cms_* tables exist
+    masterRows = await safeAll<SqliteMasterRow>(
+      db,
+      `SELECT name, type, sql
+       FROM sqlite_master
+       WHERE type IN ('table', 'view')
+       ORDER BY name ASC`
+    );
+    [cmsCollections, cmsFields, cmsRelations] = await Promise.all([
+      safeAll<CmsCollectionRow>(db, "SELECT * FROM _cms_collections"),
+      safeAll<CmsFieldRow>(db, "SELECT * FROM _cms_fields"),
+      safeAll<CmsRelationRow>(db, "SELECT * FROM _cms_relations"),
+    ]);
+  }
 
   const validObjects = masterRows.filter((row) => {
     if (IGNORED_TABLES.has(row.name)) return false;
-    return !IGNORED_PREFIXES.some((prefix) => row.name.startsWith(prefix));
+    if (IGNORED_PREFIXES.some((prefix) => row.name.startsWith(prefix))) return false;
+    if (!includeSystem && row.name.startsWith("_cms_")) return false;
+    return true;
   });
-
-  const [cmsCollections, cmsFields, cmsRelations] = await Promise.all([
-    safeAll<CmsCollectionRow>(db, "SELECT * FROM _cms_collections"),
-    safeAll<CmsFieldRow>(db, "SELECT * FROM _cms_fields"),
-    safeAll<CmsRelationRow>(db, "SELECT * FROM _cms_relations"),
-  ]);
 
   const collectionMetaMap = new Map(cmsCollections.map((c) => [c.collection, c]));
   const fieldMetaMap = new Map(cmsFields.map((f) => [`${f.collection}.${f.field}`, f]));
@@ -261,29 +292,53 @@ export async function introspectSchema(db: D1Database): Promise<SchemaSnapshot> 
   const rawFkByTable = new Map<string, PragmaForeignKeyRow[]>();
   const uniqueColsByTable = new Map<string, Set<string>>();
 
-  for (const obj of validObjects) {
-    const qTable = quoteIdent(obj.name);
-    const [columns, fks, indexes] = await Promise.all([
-      safeAll<PragmaTableInfoRow>(db, `PRAGMA table_info(${qTable})`),
-      safeAll<PragmaForeignKeyRow>(db, `PRAGMA foreign_key_list(${qTable})`),
-      safeAll<PragmaIndexListRow>(db, `PRAGMA index_list(${qTable})`),
-    ]);
-
-    rawColumnsByTable.set(obj.name, columns);
-    rawFkByTable.set(obj.name, fks);
-
-    const uniqueCols = new Set<string>();
-    for (const idx of indexes) {
-      if (idx.unique !== 1) continue;
-      const idxCols = await safeAll<PragmaIndexInfoRow>(
-        db,
-        `PRAGMA index_info(${quoteIdent(idx.name)})`
+  // Round-trip 2: batch all table_info, foreign_key_list, and index_list PRAGMAs in a single D1 batch
+  if (validObjects.length > 0) {
+    const pragmaStmts: D1PreparedStatement[] = [];
+    for (const obj of validObjects) {
+      const qTable = quoteIdent(obj.name);
+      pragmaStmts.push(
+        db.prepare(`PRAGMA table_info(${qTable})`),
+        db.prepare(`PRAGMA foreign_key_list(${qTable})`),
+        db.prepare(`PRAGMA index_list(${qTable})`)
       );
-      if (idxCols.length === 1 && idxCols[0]?.name) {
-        uniqueCols.add(idxCols[0].name);
+    }
+
+    const pragmaResults = await db.batch(pragmaStmts);
+    const uniqueIndexRefs: Array<{ table: string; indexName: string }> = [];
+
+    for (let i = 0; i < validObjects.length; i++) {
+      const obj = validObjects[i]!;
+      const columns = (pragmaResults[i * 3]?.results ?? []) as PragmaTableInfoRow[];
+      const fks = (pragmaResults[i * 3 + 1]?.results ?? []) as PragmaForeignKeyRow[];
+      const indexes = (pragmaResults[i * 3 + 2]?.results ?? []) as PragmaIndexListRow[];
+
+      rawColumnsByTable.set(obj.name, columns);
+      rawFkByTable.set(obj.name, fks);
+      uniqueColsByTable.set(obj.name, new Set<string>());
+
+      for (const idx of indexes) {
+        if (idx.unique === 1 && idx.name) {
+          uniqueIndexRefs.push({ table: obj.name, indexName: idx.name });
+        }
       }
     }
-    uniqueColsByTable.set(obj.name, uniqueCols);
+
+    // Round-trip 3 (only if unique indexes exist): batch all index_info PRAGMAs in one D1 batch
+    if (uniqueIndexRefs.length > 0) {
+      const indexInfoResults = await db.batch(
+        uniqueIndexRefs.map((ref) =>
+          db.prepare(`PRAGMA index_info(${quoteIdent(ref.indexName)})`)
+        )
+      );
+      for (let i = 0; i < uniqueIndexRefs.length; i++) {
+        const ref = uniqueIndexRefs[i]!;
+        const idxCols = (indexInfoResults[i]?.results ?? []) as PragmaIndexInfoRow[];
+        if (idxCols.length === 1 && idxCols[0]?.name) {
+          uniqueColsByTable.get(ref.table)?.add(idxCols[0].name);
+        }
+      }
+    }
   }
 
   for (const obj of validObjects) {
@@ -402,18 +457,28 @@ export async function introspectSchema(db: D1Database): Promise<SchemaSnapshot> 
 
 export async function getSchema(
   db: D1Database,
-  options?: { forceRefresh?: boolean }
+  options?: { forceRefresh?: boolean; includeSystem?: boolean }
 ): Promise<SchemaSnapshot> {
+  const includeSystem = Boolean(options?.includeSystem);
   const currentVersion = await readSchemaVersion(db);
-  if (!options?.forceRefresh && cachedSnapshot && cachedSnapshot.version === currentVersion) {
-    return cachedSnapshot;
+  const cached = includeSystem ? cachedFullSnapshot : cachedUserSnapshot;
+  if (!options?.forceRefresh && cached && cached.version === currentVersion) {
+    return cached;
   }
 
-  const snapshot = await introspectSchema(db);
-  cachedSnapshot = snapshot;
+  const snapshot = await introspectSchema(db, {
+    includeSystem,
+    knownVersion: currentVersion,
+  });
+  if (includeSystem) {
+    cachedFullSnapshot = snapshot;
+  } else {
+    cachedUserSnapshot = snapshot;
+  }
   return snapshot;
 }
 
 export function clearSchemaCache(): void {
-  cachedSnapshot = null;
+  cachedUserSnapshot = null;
+  cachedFullSnapshot = null;
 }

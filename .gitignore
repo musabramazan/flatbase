@@ -11,3 +11,4 @@ dist
 .nuxt/
 .output/
 .data/
+deployments/

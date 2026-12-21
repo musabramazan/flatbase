@@ -16,6 +16,13 @@ export function assertCollection(
   name: string,
   options?: { allowSystem?: boolean }
 ): CollectionSchema {
+  if (!options?.allowSystem && name.startsWith("_cms_")) {
+    throw new HttpError(
+      403,
+      "FORBIDDEN",
+      `Direct item access to system collection "${name}" is forbidden.`
+    );
+  }
   const collection = schema.collections[name];
   if (!collection) {
     throw new HttpError(404, "COLLECTION_NOT_FOUND", `Collection "${name}" does not exist.`);

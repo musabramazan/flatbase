@@ -1048,7 +1048,41 @@ async function executeMcpTool(
     const requireTurnstile =
       typeof args.requireTurnstile === "boolean" ? args.requireTurnstile : undefined;
 
-    let schema = await getSchema(c.env.DB);
+    const extraFields = Array.isArray(args.fields) ? (args.fields as Array<Record<string, unknown>>) : [];
+    const mappedFields: CreateFieldInput[] = extraFields.map((raw) => ({
+      field: String(raw.field ?? ""),
+      sqlType: String(raw.sqlType ?? "TEXT") as SupportedSqlType,
+      nullable: typeof raw.nullable === "boolean" ? raw.nullable : true,
+      defaultValue: typeof raw.defaultValue === "string" ? raw.defaultValue : undefined,
+      isUnique: Boolean(raw.isUnique),
+      note: typeof raw.note === "string" ? raw.note : undefined,
+      interface: typeof raw.interface === "string" ? (raw.interface as CreateFieldInput["interface"]) : undefined,
+      display: typeof raw.display === "string" ? (raw.display as CreateFieldInput["display"]) : undefined,
+      required: typeof raw.required === "boolean" ? raw.required : undefined,
+      readonly: typeof raw.readonly === "boolean" ? raw.readonly : undefined,
+      hidden: typeof raw.hidden === "boolean" ? raw.hidden : undefined,
+      choices: Array.isArray(raw.choices) ? raw.choices.map(String) : undefined,
+      foreignKey:
+        raw.foreignKey && typeof raw.foreignKey === "object"
+          ? {
+              table: String((raw.foreignKey as Record<string, unknown>).table ?? ""),
+              column:
+                typeof (raw.foreignKey as Record<string, unknown>).column === "string"
+                  ? String((raw.foreignKey as Record<string, unknown>).column)
+                  : undefined,
+              onDelete:
+                typeof (raw.foreignKey as Record<string, unknown>).onDelete === "string"
+                  ? (String((raw.foreignKey as Record<string, unknown>).onDelete) as
+                      | "CASCADE"
+                      | "SET NULL"
+                      | "RESTRICT"
+                      | "NO ACTION")
+                  : undefined,
+            }
+          : undefined,
+    }));
+
+    const schema = await getSchema(c.env.DB);
     const created = await createCollection(c.env.DB, schema, {
       collection: collectionName,
       primaryKeyType,
@@ -1059,47 +1093,13 @@ async function executeMcpTool(
       publicCacheTtl,
       publicWriteRateLimit,
       requireTurnstile,
+      fields: mappedFields,
     });
     if (created.existed) {
       return { collection: created.collection, existed: true, addedFields: [] };
     }
 
-    const addedFields: string[] = [];
-    const extraFields = Array.isArray(args.fields) ? (args.fields as Array<Record<string, unknown>>) : [];
-    for (const raw of extraFields) {
-      schema = await getSchema(c.env.DB);
-      const fieldInput: CreateFieldInput = {
-        field: String(raw.field ?? ""),
-        sqlType: String(raw.sqlType ?? "TEXT") as SupportedSqlType,
-        nullable: typeof raw.nullable === "boolean" ? raw.nullable : true,
-        defaultValue: typeof raw.defaultValue === "string" ? raw.defaultValue : undefined,
-        isUnique: Boolean(raw.isUnique),
-        note: typeof raw.note === "string" ? raw.note : undefined,
-        choices: Array.isArray(raw.choices) ? raw.choices.map(String) : undefined,
-        foreignKey:
-          raw.foreignKey && typeof raw.foreignKey === "object"
-            ? {
-                table: String((raw.foreignKey as Record<string, unknown>).table ?? ""),
-                column:
-                  typeof (raw.foreignKey as Record<string, unknown>).column === "string"
-                    ? String((raw.foreignKey as Record<string, unknown>).column)
-                    : undefined,
-                onDelete:
-                  typeof (raw.foreignKey as Record<string, unknown>).onDelete === "string"
-                    ? (String((raw.foreignKey as Record<string, unknown>).onDelete) as
-                        | "CASCADE"
-                        | "SET NULL"
-                        | "RESTRICT"
-                        | "NO ACTION")
-                    : undefined,
-              }
-            : undefined,
-      };
-      const added = await addField(c.env.DB, schema, created.collection.collection, fieldInput);
-      addedFields.push(added.field.name);
-    }
-
-    const finalSchema = await getSchema(c.env.DB);
+    const addedFields = mappedFields.map((f) => f.field);
     await logActivity(c.env.DB, {
       action: "create",
       collection: "_cms_collections",
@@ -1110,7 +1110,7 @@ async function executeMcpTool(
     });
 
     return {
-      collection: finalSchema.collections[created.collection.collection] ?? created.collection,
+      collection: created.collection,
       addedFields,
     };
   }

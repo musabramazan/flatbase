@@ -259,7 +259,7 @@ schemaRoutes.get("/collections", async (c) => {
   const includeSystem = isAdmin && c.req.query("include_system") === "1";
   const includeCounts = c.req.query("counts") === "1";
 
-  const snapshot = await getSchema(c.env.DB, { forceRefresh });
+  const snapshot = await getSchema(c.env.DB, { forceRefresh, includeSystem });
   const readable = await getReadableCollections(c.env.DB, user);
 
   let collections = Object.values(snapshot.collections);
@@ -314,7 +314,9 @@ schemaRoutes.get("/collections/:collection", async (c) => {
   const name = c.req.param("collection");
   const user = c.get("user");
   const isAdmin = Boolean(user?.admin_access);
-  const snapshot = await getSchema(c.env.DB);
+  const snapshot = await getSchema(c.env.DB, {
+    includeSystem: isAdmin && name.startsWith("_cms_"),
+  });
   const readable = await getReadableCollections(c.env.DB, user);
 
   const collection = assertCollection(snapshot, name, {
