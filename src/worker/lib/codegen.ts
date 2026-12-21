@@ -542,7 +542,11 @@ export function createYunusClient(options: YunusClientOptions) {
         item: string | null;
         actorId: string | null;
         timestamp: string;
-      }) => void
+      }) => void,
+      opts?: {
+        tenantId?: string;
+        filter?: Record<string, string | number | boolean>;
+      }
     ): () => void {
       let closed = false;
       let ws: WebSocket | null = null;
@@ -555,7 +559,11 @@ export function createYunusClient(options: YunusClientOptions) {
         try {
           const { data } = await request<{ data: { ticket: string } }>("/api/realtime/ticket", {
             method: "POST",
-            body: JSON.stringify({ collection }),
+            body: JSON.stringify({
+              collection,
+              ...(opts?.tenantId ? { tenant_id: opts.tenantId } : {}),
+              ...(opts?.filter ? { filter: opts.filter } : {}),
+            }),
           });
           if (closed) return;
           const wsBase = baseUrl.replace(/^http/i, "ws");

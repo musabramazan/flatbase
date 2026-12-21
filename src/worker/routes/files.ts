@@ -8,6 +8,7 @@ import { enforceRateLimit } from "../lib/rate-limit";
 import { createR2PresignedPutUrl, getR2PresignConfig } from "../lib/r2-presign";
 import { hasMultitenancy } from "../lib/tenants";
 import { dispatchWebhooks } from "../lib/webhooks";
+import { createZipStream, type ZipStreamEntry } from "../lib/zip-stream";
 import { HttpError } from "../lib/db";
 import { type AppContext, type AppVariables, requireAdmin, requireAuth } from "../middleware/auth";
 
@@ -1245,6 +1246,102 @@ fileRoutes.delete("/files/:id", requireAuth, async (c) => {
   });
 
   return c.json({ data: { id, deleted: true } });
+});
+
+const archiveSchema = z.object({
+  file_ids: z.array(z.string().trim().min(1)).min(1).max(100),
+  filename: z.string().trim().min(1).max(160).optional(),
+});
+
+fileRoutes.post("/files/archive", requireAuth, async (c) => {
+  if (!c.env.STORAGE) {
+    throw new HttpError(
+      503,
+      "R2_NOT_CONFIGURED",
+      "Cloudflare R2 storage (STORAGE binding) is not enabled on this Worker."
+    );
+  }
+  const user = c.get("user")!;
+  const body = await c.req.json().catch(() => null);
+  const parsed = archiveSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new HttpError(
+      400,
+      "INVALID_PAYLOAD",
+      parsed.error.issues[0]?.message ?? "Expected { file_ids: string[] } (1–100 files)."
+    );
+  }
+
+  const uniqueIds = Array.from(new Set(parsed.data.file_ids));
+  const placeholders = uniqueIds.map(() => "?").join(", ");
+  const res = await c.env.DB.prepare(
+    `SELECT * FROM _cms_files WHERE id IN (${placeholders})`
+  )
+    .bind(...uniqueIds)
+    .all<RawFileRow>();
+
+  const rowsById = new Map((res.results ?? []).map((r) => [r.id, r]));
+  const orderedRows: RawFileRow[] = [];
+
+  for (const id of uniqueIds) {
+    const row = rowsById.get(id);
+    if (!row) {
+      throw new HttpError(404, "NOT_FOUND", `File "${id}" not found.`);
+    }
+    const isPrivate = row.visibility === "private";
+    if (isPrivate) {
+      const allowed =
+        (user.admin_access && !user.scoped_tenant) ||
+        (row.tenant_id && user.tenant_id === row.tenant_id) ||
+        (!row.tenant_id && row.uploaded_by === user.id);
+      if (!allowed) {
+        throw new HttpError(403, "FORBIDDEN", `You do not have access to file "${id}".`);
+      }
+    } else if (user.scoped_tenant && row.tenant_id && row.tenant_id !== user.tenant_id) {
+      throw new HttpError(403, "FORBIDDEN", `File "${id}" belongs to another tenant.`);
+    }
+    orderedRows.push(row);
+  }
+
+  const usedNames = new Set<string>();
+  const entries: ZipStreamEntry[] = orderedRows.map((row) => {
+    const baseName = sanitizeFilename(row.filename_download);
+    let entryName = baseName;
+    let counter = 1;
+    while (usedNames.has(entryName.toLowerCase())) {
+      const dot = baseName.lastIndexOf(".");
+      entryName =
+        dot > 0
+          ? `${baseName.slice(0, dot)} (${counter})${baseName.slice(dot)}`
+          : `${baseName} (${counter})`;
+      counter++;
+    }
+    usedNames.add(entryName.toLowerCase());
+
+    return {
+      name: entryName,
+      modified: row.modified_on ? new Date(row.modified_on) : new Date(),
+      openStream: async () => {
+        const obj = await c.env.STORAGE!.get(row.storage_key);
+        return obj ? (obj.body as unknown as ReadableStream<Uint8Array>) : null;
+      },
+    };
+  });
+
+  const rawZipName = parsed.data.filename ? sanitizeFilename(parsed.data.filename) : "archive.zip";
+  const zipName = rawZipName.toLowerCase().endsWith(".zip") ? rawZipName : `${rawZipName}.zip`;
+  const safeZipName = zipName.replace(/[\\;"\r\n]/g, "") || "archive.zip";
+
+  const zipStream = createZipStream(entries);
+  return new Response(zipStream, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/zip",
+      "Content-Disposition": `attachment; filename="${safeZipName}"`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+    },
+  });
 });
 
 // ---------- R2 ASSET DELIVERY (PUBLIC + PRIVATE SIGNED) ----------

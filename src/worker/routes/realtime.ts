@@ -11,6 +11,10 @@ export const realtimeRoutes = new Hono<{ Bindings: Env; Variables: AppVariables 
 
 const ticketSchema = z.object({
   collection: z.string().min(1),
+  tenant_id: z.string().trim().min(1).max(120).optional(),
+  filter: z
+    .record(z.string().min(1).max(64), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
 });
 
 type RealtimeTicketClaims = {
@@ -18,12 +22,13 @@ type RealtimeTicketClaims = {
   sub?: string;
   col?: string;
   tid?: string;
+  flt?: Record<string, string | number | boolean>;
   [key: string]: unknown;
 };
 
 /**
- * Issues a short-lived (30s) WebSocket connection ticket scoped to a single collection.
- * Keeps long-lived access tokens and static API keys out of WebSocket URLs.
+ * Issues a short-lived (30s) WebSocket connection ticket scoped to a single collection,
+ * optional tenant scope, and optional server-side field filter.
  */
 realtimeRoutes.post("/ticket", requireAuth, async (c) => {
   const body = await c.req.json().catch(() => null);
@@ -35,16 +40,47 @@ realtimeRoutes.post("/ticket", requireAuth, async (c) => {
   const schema = await getSchema(c.env.DB);
   const collection = assertCollection(schema, parsed.data.collection);
   const user = c.get("user")!;
-  await assertPermission(c.env.DB, user, collection.collection, "read");
+  const perm = await assertPermission(c.env.DB, user, collection.collection, "read");
+
+  // Validate filter fields exist and are readable under RBAC (max 5 keys)
+  let validatedFilter: Record<string, string | number | boolean> | undefined;
+  if (parsed.data.filter && Object.keys(parsed.data.filter).length > 0) {
+    const entries = Object.entries(parsed.data.filter);
+    if (entries.length > 5) {
+      throw new HttpError(400, "INVALID_PAYLOAD", "Realtime channel filter supports at most 5 fields.");
+    }
+    const colFieldSet = new Set(collection.fields.map((f) => f.name));
+    const allowedSet = perm.fields === "*" ? null : new Set(perm.fields);
+    validatedFilter = {};
+    for (const [k, v] of entries) {
+      if (!colFieldSet.has(k)) {
+        throw new HttpError(400, "INVALID_FIELD", `Field "${k}" does not exist on "${collection.collection}".`);
+      }
+      if (allowedSet && !allowedSet.has(k)) {
+        throw new HttpError(403, "FORBIDDEN", `You do not have read access to filter by "${k}".`);
+      }
+      validatedFilter[k] = v;
+    }
+  }
 
   const secret = await resolveJwtSecret(c.env);
-  const tenantScope = user.admin_access ? "global" : (user.tenant_id ?? "global");
+  let tenantScope: string;
+  if (user.admin_access && !user.scoped_tenant) {
+    tenantScope = parsed.data.tenant_id ?? "global";
+  } else {
+    tenantScope = user.tenant_id ?? "global";
+    if (parsed.data.tenant_id && parsed.data.tenant_id !== tenantScope) {
+      throw new HttpError(403, "FORBIDDEN", "Cannot request realtime ticket for another tenant.");
+    }
+  }
+
   const { token: ticket } = await signJwt(
     {
       typ: "rt",
       sub: user.id,
       col: collection.collection,
       tid: tenantScope,
+      ...(validatedFilter ? { flt: validatedFilter } : {}),
     },
     secret,
     30
@@ -55,6 +91,7 @@ realtimeRoutes.post("/ticket", requireAuth, async (c) => {
       ticket,
       collection: collection.collection,
       tenant_scope: tenantScope,
+      ...(validatedFilter ? { filter: validatedFilter } : {}),
       expires_in: 30,
     },
   });
@@ -98,6 +135,8 @@ realtimeRoutes.get("/:collection", async (c) => {
   const collection = assertCollection(schema, collectionName);
 
   let user = c.get("user");
+  let ticketFilter: Record<string, string | number | boolean> | undefined;
+  let ticketTenantScope: string | undefined;
   const ticket = c.req.query("ticket");
   if (!user && ticket) {
     const secret = await resolveJwtSecret(c.env);
@@ -117,10 +156,14 @@ realtimeRoutes.get("/:collection", async (c) => {
     if (!user.admin_access && user.tenant_status === "suspended") {
       throw new HttpError(403, "TENANT_SUSPENDED", "This tenant workspace is currently suspended.");
     }
-    const expectedScope = user.admin_access ? "global" : (user.tenant_id ?? "global");
-    if (claims.tid && claims.tid !== expectedScope) {
-      throw new HttpError(403, "FORBIDDEN", "Realtime ticket tenant scope mismatch.");
+    if (!user.admin_access) {
+      const expectedScope = user.tenant_id ?? "global";
+      if (claims.tid && claims.tid !== expectedScope) {
+        throw new HttpError(403, "FORBIDDEN", "Realtime ticket tenant scope mismatch.");
+      }
     }
+    ticketTenantScope = claims.tid;
+    ticketFilter = claims.flt;
   }
 
   await assertPermission(c.env.DB, user, collection.collection, "read");
@@ -135,7 +178,16 @@ realtimeRoutes.get("/:collection", async (c) => {
     throw new HttpError(503, "REALTIME_UNAVAILABLE", "Realtime Durable Object is not configured.");
   }
 
-  const roomScope = user && !user.admin_access ? (user.tenant_id ?? "global") : "global";
+  const roomScope =
+    user && !user.admin_access
+      ? (user.tenant_id ?? "global")
+      : (ticketTenantScope ?? (user?.scoped_tenant && user.tenant_id ? user.tenant_id : "global"));
   const stub = hub.getByName(realtimeRoomName(collection.collection, roomScope));
+
+  if (ticketFilter && Object.keys(ticketFilter).length > 0) {
+    const headers = new Headers(c.req.raw.headers);
+    headers.set("X-Yunus-Realtime-Filter", JSON.stringify(ticketFilter));
+    return stub.fetch(new Request(c.req.raw, { headers }));
+  }
   return stub.fetch(c.req.raw);
 });

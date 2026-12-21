@@ -302,6 +302,7 @@ batchRoutes.post("/batch", async (c) => {
       collection: meta.collection.collection,
       item: pkStr,
       user: ctx.user,
+      record: rawRow,
     });
     dispatchFlows(c, {
       action: meta.op,

@@ -8,6 +8,8 @@ export interface RealtimeDispatchInput {
   item?: string | number | null;
   user?: AuthUser | null;
   tenantId?: string | null;
+  /** Optional record fields used strictly server-side in RealtimeHub to evaluate channel filters. */
+  record?: Record<string, unknown> | null;
 }
 
 export function realtimeRoomName(collection: string, tenantId?: string | null): string {
@@ -28,7 +30,9 @@ export function dispatchRealtime(c: AppContext, input: RealtimeDispatchInput): v
     timestamp: new Date().toISOString(),
   };
 
-  const targetTenant = input.tenantId ?? input.user?.tenant_id ?? null;
+  const recordTenant =
+    input.record && typeof input.record.tenant_id === "string" ? input.record.tenant_id : null;
+  const targetTenant = input.tenantId ?? recordTenant ?? input.user?.tenant_id ?? null;
   const rooms = new Set<string>([realtimeRoomName(input.collection, "global")]);
   if (targetTenant) {
     rooms.add(realtimeRoomName(input.collection, targetTenant));
@@ -38,7 +42,7 @@ export function dispatchRealtime(c: AppContext, input: RealtimeDispatchInput): v
     for (const room of rooms) {
       try {
         const stub = hub.getByName(room);
-        await stub.broadcast(event);
+        await stub.broadcast(event, input.record ?? null);
       } catch (err) {
         console.error(
           JSON.stringify({

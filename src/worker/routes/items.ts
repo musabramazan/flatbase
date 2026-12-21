@@ -624,6 +624,7 @@ itemRoutes.post("/:collection", async (c) => {
         collection: collection.collection,
         item: pkStr,
         user: ctx.user,
+        record: created,
       });
       dispatchFlows(c, {
         action: "create",
@@ -672,6 +673,7 @@ itemRoutes.post("/:collection", async (c) => {
     collection: collection.collection,
     item: pkVal !== undefined && pkVal !== null ? String(pkVal) : null,
     user: ctx.user,
+    record: created,
   });
   dispatchFlows(c, {
     action: "create",
@@ -752,6 +754,7 @@ itemRoutes.patch("/:collection/:id", async (c) => {
     collection: collection.collection,
     item: rawId,
     user: ctx.user,
+    record: updated,
   });
   dispatchFlows(c, {
     action: "update",
