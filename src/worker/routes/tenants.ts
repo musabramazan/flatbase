@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { CmsTenant } from "@shared/types";
 import { logActivity } from "../lib/activity";
 import { HttpError } from "../lib/db";
+import { getSchema, quoteIdent } from "../lib/schema";
+import { collectionHasTenantColumn } from "../lib/tenants";
 import { requireAdmin, type AppVariables } from "../middleware/auth";
 
 export const tenantRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -71,6 +73,64 @@ tenantRoutes.get("/", async (c) => {
   ).all<RawTenantRow>();
 
   return c.json({ data: (rows.results ?? []).map(serializeTenant) });
+});
+
+tenantRoutes.get("/:id/usage", async (c) => {
+  const idOrSlug = c.req.param("id");
+  const tenant = await c.env.DB.prepare(
+    `SELECT id, slug, name FROM _cms_tenants WHERE id = ? OR slug = ?`
+  )
+    .bind(idOrSlug, idOrSlug)
+    .first<{ id: string; slug: string; name: string }>();
+
+  if (!tenant) {
+    throw new HttpError(404, "TENANT_NOT_FOUND", `Tenant "${idOrSlug}" not found.`);
+  }
+
+  const [fileStats, schema] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT COUNT(*) AS file_count, COALESCE(SUM(filesize), 0) AS storage_bytes
+       FROM _cms_files
+       WHERE tenant_id = ?`
+    )
+      .bind(tenant.id)
+      .first<{ file_count: number; storage_bytes: number }>(),
+    getSchema(c.env.DB),
+  ]);
+
+  const tenantCollections = Object.values(schema.collections).filter(
+    (col) => !col.isSystem && col.type === "table" && collectionHasTenantColumn(col)
+  );
+
+  const collections: Record<string, number> = {};
+  let totalRows = 0;
+
+  if (tenantCollections.length > 0) {
+    const countResults = await c.env.DB.batch<{ count: number }>(
+      tenantCollections.map((col) =>
+        c.env.DB.prepare(
+          `SELECT COUNT(*) AS count FROM ${quoteIdent(col.collection)} WHERE "tenant_id" = ?`
+        ).bind(tenant.id)
+      )
+    );
+    for (let i = 0; i < tenantCollections.length; i++) {
+      const count = Number(countResults[i]?.results?.[0]?.count ?? 0);
+      collections[tenantCollections[i]!.collection] = count;
+      totalRows += count;
+    }
+  }
+
+  return c.json({
+    data: {
+      tenant_id: tenant.id,
+      slug: tenant.slug,
+      name: tenant.name,
+      storage_bytes: Number(fileStats?.storage_bytes ?? 0),
+      file_count: Number(fileStats?.file_count ?? 0),
+      total_rows: totalRows,
+      collections,
+    },
+  });
 });
 
 tenantRoutes.post("/", async (c) => {

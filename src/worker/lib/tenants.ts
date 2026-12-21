@@ -37,7 +37,8 @@ export function applyAutoTenantFilter(
   user: AuthUser | null,
   existingFilter: FilterRule | null
 ): FilterRule | null {
-  if (!user || user.admin_access) return existingFilter;
+  if (!user) return existingFilter;
+  if (user.admin_access && !user.scoped_tenant) return existingFilter;
   if (!user.tenant_id) return existingFilter;
   if (!collectionHasTenantColumn(collection)) return existingFilter;
   return mergeFilters(existingFilter, { tenant_id: { _eq: "$CURRENT_TENANT" } });
@@ -54,7 +55,8 @@ export function enforceTenantPayload(
   body: Record<string, unknown>,
   mode: "create" | "update"
 ): Record<string, unknown> {
-  if (!user || user.admin_access) return body;
+  if (!user) return body;
+  if (user.admin_access && !user.scoped_tenant) return body;
   if (!user.tenant_id) return body;
   if (!collectionHasTenantColumn(collection)) return body;
 

@@ -101,9 +101,9 @@ app.use("/api/*", async (c, next) => {
         target.set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
         target.set(
           "Access-Control-Allow-Headers",
-          "Authorization, Content-Type, X-Yunus-Key, X-Turnstile-Token, If-Match, If-None-Match"
+          "Authorization, Content-Type, X-Yunus-Key, X-Yunus-Tenant, X-Yunus-Actor, X-Turnstile-Token, If-Match, If-None-Match, Range"
         );
-        target.set("Access-Control-Expose-Headers", "ETag");
+        target.set("Access-Control-Expose-Headers", "ETag, Content-Range, Accept-Ranges, Content-Length");
         target.set("Access-Control-Max-Age", "86400");
       };
 

@@ -39,7 +39,7 @@ function fieldToTsType(field: FieldMeta): string {
       base = "number";
       break;
     case "boolean":
-      base = "number | boolean";
+      base = "boolean";
       break;
     case "string":
     case "text":
@@ -94,12 +94,30 @@ export function generateTypeScriptTypes(schema: SchemaSnapshot): string {
 
 export function generateTypedClientSdk(schema: SchemaSnapshot): string {
   const typesBlock = generateTypeScriptTypes(schema);
-  const clientCode = `export interface YunusClientOptions {
+  const clientCode = `export class YunusError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly details?: unknown;
+
+  constructor(message: string, status: number, code?: string, details?: unknown) {
+    super(message);
+    this.name = "YunusError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface YunusClientOptions {
   baseUrl: string;
   /** User JWT or static secret API key (sent as Authorization: Bearer <token>). */
   token?: string;
   /** Publishable API key (sent as X-Yunus-Key: <key>). */
   publishableKey?: string;
+  /** Optional tenant ID/slug for admin server-side tenant scoping (sent as X-Yunus-Tenant). */
+  tenantId?: string;
+  /** Optional Yunus user ID for admin audit attribution (sent as X-Yunus-Actor). */
+  actorId?: string;
   /** Optional Cloudflare Turnstile token for public writes. */
   turnstileToken?: string;
   fetch?: typeof fetch;
@@ -157,6 +175,7 @@ export interface YunusBatchQuery {
   filter?: Record<string, unknown>;
   search?: string;
   sort?: string;
+  /** Max 500 for authenticated callers, 100 for public/publishable keys. */
   limit?: number;
   offset?: number;
 }
@@ -173,6 +192,12 @@ export function createYunusClient(options: YunusClientOptions) {
     if (options.publishableKey && !headers.has("X-Yunus-Key")) {
       headers.set("X-Yunus-Key", options.publishableKey);
     }
+    if (options.tenantId && !headers.has("X-Yunus-Tenant")) {
+      headers.set("X-Yunus-Tenant", options.tenantId);
+    }
+    if (options.actorId && !headers.has("X-Yunus-Actor")) {
+      headers.set("X-Yunus-Actor", options.actorId);
+    }
     if (options.turnstileToken && !headers.has("X-Turnstile-Token")) {
       headers.set("X-Turnstile-Token", options.turnstileToken);
     }
@@ -188,10 +213,8 @@ export function createYunusClient(options: YunusClientOptions) {
     const parsed = text ? JSON.parse(text) : null;
     if (!res.ok) {
       const msg = parsed?.errors?.[0]?.message ?? \`Yunus API error (\${res.status})\`;
-      const err = new Error(msg) as Error & { status?: number; code?: string };
-      err.status = res.status;
-      err.code = parsed?.errors?.[0]?.extensions?.code;
-      throw err;
+      const code = parsed?.errors?.[0]?.extensions?.code;
+      throw new YunusError(msg, res.status, code, parsed?.errors);
     }
     return parsed as T;
   }
@@ -199,6 +222,47 @@ export function createYunusClient(options: YunusClientOptions) {
   return {
     health() {
       return request<{ status: string; service: string; version: string; db: string; timestamp: string }>("/api/health");
+    },
+
+    auth: {
+      login(payload: { email: string; password: string; mode?: "cookie" | "json" }) {
+        return request<{ access_token: string; expires: number; refresh_token?: string; user: Record<string, unknown> }>(
+          "/api/auth/login",
+          { method: "POST", body: JSON.stringify(payload) }
+        );
+      },
+      refresh(payload?: { refresh_token?: string; mode?: "cookie" | "json" }) {
+        return request<{ access_token: string; expires: number; refresh_token?: string; user: Record<string, unknown>; rotated_grace?: boolean }>(
+          "/api/auth/refresh",
+          { method: "POST", body: JSON.stringify(payload ?? {}) }
+        );
+      },
+      me() {
+        return request<{ data: Record<string, unknown> }>("/api/auth/me");
+      },
+      logout(payload?: { refresh_token?: string }) {
+        return request<void>("/api/auth/logout", {
+          method: "POST",
+          body: payload ? JSON.stringify(payload) : undefined,
+        });
+      },
+    },
+
+    tenants: {
+      list() {
+        return request<{ data: Array<{ id: string; slug: string; name: string; status: "active" | "suspended"; quotas: Record<string, unknown>; metadata: Record<string, unknown> }> }>("/api/tenants");
+      },
+      create(payload: { name: string; slug: string; status?: "active" | "suspended"; quotas?: Record<string, unknown>; metadata?: Record<string, unknown> }) {
+        return request<{ data: { id: string; slug: string; name: string; status: "active" | "suspended" } }>(
+          "/api/tenants",
+          { method: "POST", body: JSON.stringify(payload) }
+        );
+      },
+      usage(tenantIdOrSlug: string) {
+        return request<{ data: { tenant_id: string; slug: string; name: string; storage_bytes: number; file_count: number; total_rows: number; collections: Record<string, number> } }>(
+          \`/api/tenants/\${encodeURIComponent(tenantIdOrSlug)}/usage\`
+        );
+      },
     },
 
     batch(operations: YunusBatchOperation[]) {
@@ -347,12 +411,48 @@ export function createYunusClient(options: YunusClientOptions) {
         );
       },
 
-      sign(fileId: string, expiresIn = 300) {
+      presign(payload: {
+        filename: string;
+        content_type?: string;
+        filesize: number;
+        title?: string | null;
+        description?: string | null;
+        folder?: string | null;
+        visibility?: "public" | "private";
+      }) {
+        return request<{ data: { mode: "r2-presigned" | "worker-stream"; upload_url: string; method: "PUT"; headers?: Record<string, string>; ticket: string; file_id: string } }>(
+          "/api/files/presign",
+          { method: "POST", body: JSON.stringify(payload) }
+        );
+      },
+
+      complete(ticket: string) {
+        return request<{ data: { id: string; url: string; filename_download: string; type: string; filesize: number; visibility: "public" | "private" } }>(
+          "/api/files/complete",
+          { method: "POST", body: JSON.stringify({ ticket }) }
+        );
+      },
+
+      delete(fileId: string) {
+        return request<{ data: { id: string; deleted: boolean } }>(
+          \`/api/files/\${encodeURIComponent(fileId)}\`,
+          { method: "DELETE" }
+        );
+      },
+
+      sign(
+        fileId: string,
+        optsOrExpiresIn: number | { expires_in?: number; download?: boolean; filename?: string } = 300
+      ) {
+        const body =
+          typeof optsOrExpiresIn === "number"
+            ? { expires_in: optsOrExpiresIn }
+            : optsOrExpiresIn;
         return request<{ data: { url: string; expires_in: number } }>(
           \`/api/files/\${encodeURIComponent(fileId)}/sign\`,
           {
             method: "POST",
-            body: JSON.stringify({ expires_in: expiresIn }),
+            body: JSON.stringify(body),
           }
         );
       },

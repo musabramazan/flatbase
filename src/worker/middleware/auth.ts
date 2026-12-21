@@ -310,6 +310,79 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
     }
   }
 
+  // Optional X-Yunus-Tenant / X-Yunus-Actor scoped impersonation for admin/server keys
+  const impersonatedTenantHeader = c.req.header("X-Yunus-Tenant")?.trim();
+  const impersonatedActorHeader = c.req.header("X-Yunus-Actor")?.trim();
+  if (impersonatedTenantHeader || impersonatedActorHeader) {
+    if (!user || !user.admin_access) {
+      throw new HttpError(
+        403,
+        "FORBIDDEN",
+        "X-Yunus-Tenant and X-Yunus-Actor headers require an admin token or admin API key."
+      );
+    }
+
+    if (impersonatedTenantHeader) {
+      const mt = await hasMultitenancy(c.env.DB);
+      if (mt) {
+        const tRow = await c.env.DB.prepare(
+          `SELECT id, slug, status FROM _cms_tenants WHERE id = ? OR slug = ?`
+        )
+          .bind(impersonatedTenantHeader, impersonatedTenantHeader)
+          .first<{ id: string; slug: string; status: "active" | "suspended" }>();
+        if (!tRow) {
+          throw new HttpError(
+            404,
+            "TENANT_NOT_FOUND",
+            `Scoped tenant "${impersonatedTenantHeader}" does not exist.`
+          );
+        }
+        if (tRow.status === "suspended") {
+          throw new HttpError(
+            403,
+            "TENANT_SUSPENDED",
+            "This tenant workspace is currently suspended."
+          );
+        }
+        user = {
+          ...user,
+          tenant_id: tRow.id,
+          tenant_slug: tRow.slug,
+          tenant_status: tRow.status,
+          scoped_tenant: true,
+        };
+      } else {
+        user = {
+          ...user,
+          tenant_id: impersonatedTenantHeader,
+          scoped_tenant: true,
+        };
+      }
+    }
+
+    if (impersonatedActorHeader) {
+      const actorRow = await c.env.DB.prepare(
+        `SELECT id, email, first_name, last_name FROM _cms_users WHERE id = ?`
+      )
+        .bind(impersonatedActorHeader)
+        .first<{ id: string; email: string; first_name: string | null; last_name: string | null }>();
+      if (!actorRow) {
+        throw new HttpError(
+          400,
+          "INVALID_ACTOR",
+          `X-Yunus-Actor "${impersonatedActorHeader}" does not match an existing user.`
+        );
+      }
+      user = {
+        ...user,
+        id: actorRow.id,
+        email: actorRow.email,
+        first_name: actorRow.first_name,
+        last_name: actorRow.last_name,
+      };
+    }
+  }
+
   // Enforce tenant suspension before any route executes
   if (user && !user.admin_access && user.tenant_status === "suspended") {
     throw new HttpError(

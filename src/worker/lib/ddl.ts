@@ -82,8 +82,14 @@ export function formatDefaultSql(
   rawDefault: string | null | undefined
 ): string | null {
   if (rawDefault === undefined || rawDefault === null) return null;
+  const normalized = normalizeSqlType(sqlType);
+  if (rawDefault === "") {
+    return normalized === "TEXT" ? "''" : null;
+  }
   const trimmed = rawDefault.trim();
-  if (trimmed === "") return null;
+  if (trimmed === "") {
+    return normalized === "TEXT" ? escapeSqlString(rawDefault) : null;
+  }
 
   const lower = trimmed.toLowerCase();
   if (lower === "null") return "NULL";
@@ -94,7 +100,6 @@ export function formatDefaultSql(
     return "CURRENT_TIMESTAMP";
   }
 
-  const normalized = normalizeSqlType(sqlType);
   if (normalized === "INTEGER" || normalized === "REAL") {
     const num = Number(trimmed);
     if (!Number.isFinite(num)) {
@@ -119,6 +124,32 @@ function resolveForeignKey(
   fk: ForeignKeyInput | null | undefined
 ): { table: string; column: string; onDelete: string } | null {
   if (!fk) return null;
+
+  // Allow safe FK references to _cms_files(id) with ON DELETE SET NULL
+  if (fk.table === "_cms_files") {
+    const targetColumn = fk.column || "id";
+    if (targetColumn !== "id") {
+      throw new HttpError(
+        400,
+        "INVALID_FOREIGN_KEY",
+        'Foreign keys targeting "_cms_files" must reference column "id".'
+      );
+    }
+    const requestedOnDelete = (fk.onDelete || "SET NULL").toUpperCase();
+    if (requestedOnDelete !== "SET NULL" && requestedOnDelete !== "NO ACTION") {
+      throw new HttpError(
+        400,
+        "INVALID_FOREIGN_KEY",
+        'Foreign keys targeting "_cms_files(id)" only allow ON DELETE SET NULL or NO ACTION.'
+      );
+    }
+    return {
+      table: "_cms_files",
+      column: "id",
+      onDelete: requestedOnDelete,
+    };
+  }
+
   const targetCol = schema.collections[fk.table];
   if (!targetCol || targetCol.isSystem) {
     throw new HttpError(

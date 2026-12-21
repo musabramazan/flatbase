@@ -135,6 +135,8 @@ export interface AuthUser {
   tenant_id?: string | null;
   tenant_slug?: string | null;
   tenant_status?: "active" | "suspended" | null;
+  /** True when an admin/server key scoped itself via X-Yunus-Tenant header. */
+  scoped_tenant?: boolean;
 }
 
 export type StudioThemeId = "paper" | "obsidian" | "midnight" | "moss" | "mist";

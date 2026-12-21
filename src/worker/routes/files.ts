@@ -9,7 +9,7 @@ import { createR2PresignedPutUrl, getR2PresignConfig } from "../lib/r2-presign";
 import { hasMultitenancy } from "../lib/tenants";
 import { dispatchWebhooks } from "../lib/webhooks";
 import { HttpError } from "../lib/db";
-import { type AppVariables, requireAdmin, requireAuth } from "../middleware/auth";
+import { type AppContext, type AppVariables, requireAdmin, requireAuth } from "../middleware/auth";
 
 export const fileRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -83,6 +83,8 @@ const completeUploadSchema = z.object({
 
 const signAssetSchema = z.object({
   expires_in: z.number().int().min(30).max(3600).default(300),
+  download: z.boolean().optional(),
+  filename: z.string().trim().min(1).max(180).optional(),
 });
 
 function sanitizeFilename(rawName: string): string {
@@ -241,7 +243,7 @@ fileRoutes.get("/files", requireAuth, async (c) => {
 
   const user = c.get("user")!;
   const mt = await hasMultitenancy(c.env.DB);
-  if (mt && !user.admin_access && user.tenant_id) {
+  if (mt && user.tenant_id && (!user.admin_access || user.scoped_tenant)) {
     conditions.push("tenant_id = ?");
     bindings.push(user.tenant_id);
   }
@@ -502,9 +504,27 @@ fileRoutes.post("/files/:id/sign", requireAuth, async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const parsed = signAssetSchema.safeParse(body ?? {});
   const expiresIn = parsed.success ? parsed.data.expires_in : 300;
+  const signedDisp =
+    parsed.success && parsed.data.download !== undefined
+      ? parsed.data.download
+        ? "attachment"
+        : "inline"
+      : undefined;
+  const signedFilename =
+    parsed.success && parsed.data.filename ? sanitizeFilename(parsed.data.filename) : undefined;
 
   const secret = await resolveJwtSecret(c.env);
-  const { token: sig } = await signJwt({ sub: row.id, typ: "asset", fid: row.id }, secret, expiresIn);
+  const { token: sig } = await signJwt(
+    {
+      sub: row.id,
+      typ: "asset",
+      fid: row.id,
+      ...(signedDisp ? { disp: signedDisp } : {}),
+      ...(signedFilename ? { fn: signedFilename } : {}),
+    },
+    secret,
+    expiresIn
+  );
 
   return c.json({
     data: {
@@ -853,8 +873,40 @@ fileRoutes.delete("/files/:id", requireAuth, async (c) => {
 
 // ---------- R2 ASSET DELIVERY (PUBLIC + PRIVATE SIGNED) ----------
 
-fileRoutes.get("/assets/:id", async (c) => {
-  const id = c.req.param("id");
+function parseByteRange(
+  rangeHeader: string,
+  totalSize: number
+): { start: number; end: number } | "invalid" {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+  if (!match) return "invalid";
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return "invalid";
+  if (totalSize <= 0) return "invalid";
+
+  let start: number;
+  let end: number;
+
+  if (!rawStart && rawEnd) {
+    // Suffix range: bytes=-500 (last 500 bytes)
+    const suffix = Number.parseInt(rawEnd, 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) return "invalid";
+    start = Math.max(0, totalSize - suffix);
+    end = totalSize - 1;
+  } else {
+    start = Number.parseInt(rawStart!, 10);
+    end = rawEnd ? Number.parseInt(rawEnd, 10) : totalSize - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize) {
+      return "invalid";
+    }
+    if (end >= totalSize) end = totalSize - 1;
+    if (end < start) return "invalid";
+  }
+
+  return { start, end };
+}
+
+async function handleAssetDelivery(c: AppContext, isHead: boolean) {
+  const id = c.req.param("id")!;
   const row = await c.env.DB.prepare("SELECT * FROM _cms_files WHERE id = ?")
     .bind(id)
     .first<RawFileRow>();
@@ -862,21 +914,32 @@ fileRoutes.get("/assets/:id", async (c) => {
     throw new HttpError(404, "NOT_FOUND", `Asset "${id}" not found.`);
   }
 
-  const isPrivate = row.visibility === "private";
-  if (isPrivate) {
-    let authorized = false;
-    const sig = c.req.query("sig")?.trim();
-    if (sig) {
-      const secret = await resolveJwtSecret(c.env);
-      const claims = await verifyJwt<Record<string, unknown>>(sig, secret);
-      if (claims && claims.typ === "asset" && claims.fid === row.id) {
-        authorized = true;
+  let signedDisp: "inline" | "attachment" | null = null;
+  let signedFilename: string | null = null;
+
+  const sig = c.req.query("sig")?.trim();
+  let sigValid = false;
+  if (sig) {
+    const secret = await resolveJwtSecret(c.env);
+    const claims = await verifyJwt<Record<string, unknown>>(sig, secret);
+    if (claims && claims.typ === "asset" && claims.fid === row.id) {
+      sigValid = true;
+      if (claims.disp === "inline" || claims.disp === "attachment") {
+        signedDisp = claims.disp;
+      }
+      if (typeof claims.fn === "string" && claims.fn.trim()) {
+        signedFilename = sanitizeFilename(claims.fn);
       }
     }
+  }
+
+  const isPrivate = row.visibility === "private";
+  if (isPrivate) {
+    let authorized = sigValid;
     if (!authorized) {
       const user = c.get("user");
       if (user && c.get("apiKeyType") !== "publishable") {
-        if (user.admin_access) {
+        if (user.admin_access && !user.scoped_tenant) {
           authorized = true;
         } else if (row.tenant_id && user.tenant_id === row.tenant_id) {
           authorized = true;
@@ -902,14 +965,84 @@ fileRoutes.get("/assets/:id", async (c) => {
     );
   }
 
+  const cacheControl = isPrivate
+    ? "private, no-store"
+    : "public, max-age=31536000, immutable";
+
+  const mimeBase = (row.type || "application/octet-stream").split(";")[0]!.trim().toLowerCase();
+  const forceAttachment = ACTIVE_CONTENT_TYPES.has(mimeBase);
+  const requestedDisposition =
+    signedDisp ?? (c.req.query("download") === "1" ? "attachment" : "inline");
+  const disposition = forceAttachment ? "attachment" : requestedDisposition;
+  const effectiveName = signedFilename ?? row.filename_download;
+  const safeDownloadName = effectiveName.replace(/[\\;"\r\n]/g, "") || "download.bin";
+
+  if (isHead) {
+    const headObj = await c.env.STORAGE.head(row.storage_key);
+    if (!headObj) {
+      throw new HttpError(404, "NOT_FOUND", `Asset object missing for "${id}".`);
+    }
+    return new Response(null, {
+      status: 200,
+      headers: {
+        "Content-Type": row.type || "application/octet-stream",
+        "Content-Length": String(headObj.size),
+        "Accept-Ranges": "bytes",
+        ETag: headObj.httpEtag,
+        "Cache-Control": cacheControl,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'",
+        "Content-Disposition": `${disposition}; filename="${safeDownloadName}"`,
+      },
+    });
+  }
+
+  // Handle HTTP Byte-Range requests (206 Partial Content / 416 Range Not Satisfiable)
+  const rangeHeader = c.req.header("Range");
+  if (rangeHeader) {
+    const headObj = await c.env.STORAGE.head(row.storage_key);
+    if (!headObj) {
+      throw new HttpError(404, "NOT_FOUND", `Asset object missing for "${id}".`);
+    }
+    const parsedRange = parseByteRange(rangeHeader, headObj.size);
+    if (parsedRange === "invalid") {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          "Content-Range": `bytes */${headObj.size}`,
+          "Accept-Ranges": "bytes",
+          "Cache-Control": cacheControl,
+        },
+      });
+    }
+    const { start, end } = parsedRange;
+    const length = end - start + 1;
+    const rangedObj = await c.env.STORAGE.get(row.storage_key, {
+      range: { offset: start, length },
+    });
+    if (!rangedObj) {
+      throw new HttpError(404, "NOT_FOUND", `Asset object missing for "${id}".`);
+    }
+    return new Response(rangedObj.body, {
+      status: 206,
+      headers: {
+        "Content-Type": row.type || "application/octet-stream",
+        "Content-Length": String(length),
+        "Content-Range": `bytes ${start}-${end}/${headObj.size}`,
+        "Accept-Ranges": "bytes",
+        ETag: rangedObj.httpEtag,
+        "Cache-Control": cacheControl,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'",
+        "Content-Disposition": `${disposition}; filename="${safeDownloadName}"`,
+      },
+    });
+  }
+
   const obj = await c.env.STORAGE.get(row.storage_key);
   if (!obj) {
     throw new HttpError(404, "NOT_FOUND", `Asset object missing for "${id}".`);
   }
-
-  const cacheControl = isPrivate
-    ? "private, no-store"
-    : "public, max-age=31536000, immutable";
 
   const ifNoneMatch = c.req.header("If-None-Match");
   if (!isPrivate && ifNoneMatch && normalizeEtag(ifNoneMatch) === normalizeEtag(obj.httpEtag)) {
@@ -921,11 +1054,6 @@ fileRoutes.get("/assets/:id", async (c) => {
       },
     });
   }
-
-  const mimeBase = (row.type || "application/octet-stream").split(";")[0]!.trim().toLowerCase();
-  const forceAttachment = ACTIVE_CONTENT_TYPES.has(mimeBase);
-  const disposition = forceAttachment || c.req.query("download") === "1" ? "attachment" : "inline";
-  const safeDownloadName = row.filename_download.replace(/[\\;"\r\n]/g, "") || "download.bin";
 
   // Optional on-the-fly Cloudflare Image Resizing for raster images (?w=&h=&fit=&format=&q=)
   const rawW = c.req.query("w");
@@ -1018,6 +1146,8 @@ fileRoutes.get("/assets/:id", async (c) => {
 
   const responseHeaders: Record<string, string> = {
     "Content-Type": row.type || "application/octet-stream",
+    "Content-Length": String(obj.size),
+    "Accept-Ranges": "bytes",
     ETag: obj.httpEtag,
     "Cache-Control": cacheControl,
     "X-Content-Type-Options": "nosniff",
@@ -1032,4 +1162,7 @@ fileRoutes.get("/assets/:id", async (c) => {
     status: 200,
     headers: responseHeaders,
   });
-});
+}
+
+fileRoutes.on("HEAD", "/assets/:id", (c) => handleAssetDelivery(c, true));
+fileRoutes.get("/assets/:id", (c) => handleAssetDelivery(c, false));

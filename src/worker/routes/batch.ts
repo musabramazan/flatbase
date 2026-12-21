@@ -71,7 +71,7 @@ const batchQueryItemSchema = z.object({
   filter: z.record(z.string(), z.unknown()).optional(),
   search: z.string().optional(),
   sort: z.string().optional(),
-  limit: z.number().int().min(1).max(100).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
   offset: z.number().int().min(0).optional(),
 });
 
@@ -326,16 +326,20 @@ batchRoutes.post("/query/batch", async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = batchQueryPayloadSchema.safeParse(body);
   if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const pathStr = issue?.path?.length ? `${issue.path.join(".")}: ` : "";
     throw new HttpError(
       400,
       "FAILED_VALIDATION",
-      parsed.error.issues[0]?.message ?? "Expected 1–20 read queries."
+      `${pathStr}${issue?.message ?? "Expected 1–20 read queries."}`
     );
   }
 
   const queries = Array.isArray(parsed.data) ? parsed.data : parsed.data.queries;
   const schema = await getSchema(c.env.DB);
   const user = c.get("user");
+  const isPublicOrPublishable = !user || c.get("apiKeyType") === "publishable";
+  const maxLimit = isPublicOrPublishable ? 100 : 500;
   const ctx: QueryContext = { user, nowIso: new Date().toISOString() };
 
   const stmts: D1PreparedStatement[] = [];
@@ -393,6 +397,13 @@ batchRoutes.post("/query/batch", async (c) => {
     const combinedBindings = [...policyWhere.bindings, ...userWhere.bindings, ...searchBindings];
 
     const limit = q.limit ?? 25;
+    if (limit > maxLimit) {
+      throw new HttpError(
+        400,
+        "FAILED_VALIDATION",
+        `queries[${i}].limit (${limit}) exceeds maximum allowed limit of ${maxLimit}.`
+      );
+    }
     const offset = q.offset ?? 0;
 
     const fieldTree = parseFieldsParam(q.fields);
