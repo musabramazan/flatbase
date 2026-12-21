@@ -60,8 +60,16 @@ export function enforceTenantPayload(
   if (!user.tenant_id) return body;
   if (!collectionHasTenantColumn(collection)) return body;
 
-  if ("tenant_id" in body && body.tenant_id !== undefined && body.tenant_id !== null) {
-    if (String(body.tenant_id) !== user.tenant_id) {
+  if ("tenant_id" in body && body.tenant_id !== undefined) {
+    if (body.tenant_id === null) {
+      if (mode === "update") {
+        throw new HttpError(
+          403,
+          "TENANT_ISOLATION_VIOLATION",
+          "Cannot detach a record from its tenant."
+        );
+      }
+    } else if (String(body.tenant_id) !== user.tenant_id) {
       throw new HttpError(
         403,
         "TENANT_ISOLATION_VIOLATION",

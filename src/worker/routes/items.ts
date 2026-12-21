@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { CollectionSchema, FilterRule } from "@shared/types";
 import { logActivity } from "../lib/activity";
-import { sha256Hex } from "../lib/crypto";
+import { resolveJwtSecret, sha256Hex } from "../lib/crypto";
 import { enforceRateLimit, getClientIp } from "../lib/rate-limit";
 import { recordRevision } from "../lib/revisions";
 import { dispatchRealtime } from "../lib/realtime";
@@ -73,13 +73,13 @@ async function verifyTurnstileToken(
   }
 }
 
-async function computeRowEtag(rawRow: Record<string, unknown>): Promise<string> {
+async function computeRowEtag(rawRow: Record<string, unknown>, secret: string): Promise<string> {
   const sortedKeys = Object.keys(rawRow).sort();
   const canonical: Record<string, unknown> = {};
   for (const k of sortedKeys) {
     canonical[k] = rawRow[k];
   }
-  const hash = await sha256Hex(JSON.stringify(canonical));
+  const hash = await sha256Hex(`${secret}:${JSON.stringify(canonical)}`);
   return `W/"${hash.slice(0, 24)}"`;
 }
 
@@ -467,7 +467,7 @@ itemRoutes.get("/:collection/by/:field/:value", async (c) => {
     );
   }
 
-  const rowEtag = await computeRowEtag(rawRow);
+  const rowEtag = await computeRowEtag(rawRow, await resolveJwtSecret(c.env));
   const hydrated = await hydrateRows(
     c.env.DB,
     schema,
@@ -512,7 +512,7 @@ itemRoutes.get("/:collection/:id", async (c) => {
     throw new HttpError(404, "ITEM_NOT_FOUND", `Item "${rawId}" not found in "${collectionName}".`);
   }
 
-  const rowEtag = await computeRowEtag(row);
+  const rowEtag = await computeRowEtag(row, await resolveJwtSecret(c.env));
   const hydrated = await hydrateRows(
     c.env.DB,
     schema,
@@ -555,8 +555,15 @@ itemRoutes.post("/:collection", async (c) => {
     | Record<string, unknown>[]
     | null;
 
-  // Bulk array create: POST /api/items/:collection with [...] (1–100 items)
+  // Bulk array create: POST /api/items/:collection with [...] (1–100 items, authenticated only)
   if (Array.isArray(body)) {
+    if (isPublicOrPublishable) {
+      throw new HttpError(
+        403,
+        "FORBIDDEN",
+        "Bulk array creates require authentication."
+      );
+    }
     if (body.length === 0 || body.length > 100) {
       throw new HttpError(400, "INVALID_PAYLOAD", "Bulk create array must contain 1 to 100 items.");
     }
@@ -714,7 +721,7 @@ itemRoutes.patch("/:collection/:id", async (c) => {
     if (!currentRow) {
       throw new HttpError(404, "ITEM_NOT_FOUND", `Item "${rawId}" not found in "${collectionName}".`);
     }
-    const currentEtag = await computeRowEtag(currentRow);
+    const currentEtag = await computeRowEtag(currentRow, await resolveJwtSecret(c.env));
     if (!etagMatchesHeader(ifMatch, currentEtag)) {
       throw new HttpError(
         412,
@@ -725,7 +732,7 @@ itemRoutes.patch("/:collection/:id", async (c) => {
   }
 
   const updated = await updateItemWithRbac(c.env.DB, schema, collection, pkValue, body, ctx);
-  const nextEtag = await computeRowEtag(updated);
+  const nextEtag = await computeRowEtag(updated, await resolveJwtSecret(c.env));
   const projectedUpdated = await projectWrittenRecord(c.env.DB, collection, updated, body, ctx);
   await recordRevision(c.env.DB, {
     collection: collection.collection,

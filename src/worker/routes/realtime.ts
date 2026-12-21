@@ -115,7 +115,8 @@ realtimeRoutes.get("/:collection/status", async (c) => {
     });
   }
 
-  const tenantScope = user && !user.admin_access ? (user.tenant_id ?? "global") : "global";
+  const tenantScope =
+    user && (!user.admin_access || user.scoped_tenant) ? (user.tenant_id ?? "global") : "global";
   const stub = hub.getByName(realtimeRoomName(collection.collection, tenantScope));
   const stats = await stub.getStats();
 
@@ -184,10 +185,10 @@ realtimeRoutes.get("/:collection", async (c) => {
       : (ticketTenantScope ?? (user?.scoped_tenant && user.tenant_id ? user.tenant_id : "global"));
   const stub = hub.getByName(realtimeRoomName(collection.collection, roomScope));
 
+  const headers = new Headers(c.req.raw.headers);
+  headers.delete("X-Yunus-Realtime-Filter");
   if (ticketFilter && Object.keys(ticketFilter).length > 0) {
-    const headers = new Headers(c.req.raw.headers);
     headers.set("X-Yunus-Realtime-Filter", JSON.stringify(ticketFilter));
-    return stub.fetch(new Request(c.req.raw, { headers }));
   }
-  return stub.fetch(c.req.raw);
+  return stub.fetch(new Request(c.req.raw, { headers }));
 });

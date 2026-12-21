@@ -7,7 +7,7 @@ import {
   generateTypedClientSdk,
   generateTypeScriptTypes,
 } from "../lib/codegen";
-import { assertCollection, HttpError } from "../lib/db";
+import { assertCollection, HttpError, hydrateRecordScalars } from "../lib/db";
 import { addField, createCollection } from "../lib/ddl";
 import { dispatchFlows } from "../lib/flows";
 import {
@@ -30,7 +30,7 @@ import {
 } from "../lib/relations";
 import { recordRevision } from "../lib/revisions";
 import { getSchema, quoteIdent } from "../lib/schema";
-import { applyAutoTenantFilter } from "../lib/tenants";
+import { applyAutoTenantFilter, hasMultitenancy } from "../lib/tenants";
 import { assertValidWebhookUrl, dispatchWebhooks } from "../lib/webhooks";
 import { previewMigration, runMigration } from "./migrate";
 import { hasCollectionScope, requireAuth, type AppContext, type AppVariables } from "../middleware/auth";
@@ -907,23 +907,44 @@ async function executeMcpTool(
   }
 
   if (toolName === "list_files") {
+    const keyScopes = c.get("apiKeyScopes");
+    if (keyScopes && !keyScopes.includes("*") && !keyScopes.includes("read") && !keyScopes.includes("write")) {
+      throw new HttpError(403, "INSUFFICIENT_SCOPE", "API key requires 'read', 'write', or '*' scope to list files.");
+    }
     const limit = Math.min(50, Math.max(1, Number(args.limit ?? 20)));
     const search = typeof args.search === "string" ? args.search.trim() : "";
-    const rows = search
-      ? await c.env.DB.prepare(
-          `SELECT id, filename_download, title, type, filesize, uploaded_on
-           FROM _cms_files
-           WHERE filename_download LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
-           ORDER BY uploaded_on DESC LIMIT ?`
-        )
-          .bind(`%${escapeLike(search)}%`, `%${escapeLike(search)}%`, limit)
-          .all()
-      : await c.env.DB.prepare(
-          `SELECT id, filename_download, title, type, filesize, uploaded_on
-           FROM _cms_files ORDER BY uploaded_on DESC LIMIT ?`
-        )
-          .bind(limit)
-          .all();
+    const mt = await hasMultitenancy(c.env.DB);
+    const conditions: string[] = [];
+    const bindings: unknown[] = [];
+
+    if (mt && (!user.admin_access || user.scoped_tenant)) {
+      if (user.tenant_id) {
+        conditions.push("tenant_id = ?");
+        bindings.push(user.tenant_id);
+      } else {
+        conditions.push("(visibility = 'public' OR uploaded_by = ?)");
+        bindings.push(user.id);
+      }
+    } else if (!user.admin_access) {
+      conditions.push("(visibility = 'public' OR uploaded_by = ?)");
+      bindings.push(user.id);
+    }
+
+    if (search) {
+      const pattern = `%${escapeLike(search)}%`;
+      conditions.push("(filename_download LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')");
+      bindings.push(pattern, pattern);
+    }
+
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const rows = await c.env.DB.prepare(
+      `SELECT id, filename_download, title, type, filesize, uploaded_on
+       FROM _cms_files
+       ${whereSql}
+       ORDER BY uploaded_on DESC LIMIT ?`
+    )
+      .bind(...bindings, limit)
+      .all();
     return {
       files: (rows.results ?? []).map((f: Record<string, unknown>) => ({
         ...f,
@@ -1422,6 +1443,9 @@ async function executeMcpTool(
     if (rawList.length === 0 || rawList.length > 200) {
       throw new HttpError(400, "FAILED_VALIDATION", "permissions must be an array of 1 to 200 rules.");
     }
+    const policyRows = await c.env.DB.prepare("SELECT id FROM _cms_policies").all<{ id: string }>();
+    const validPolicyIds = new Set((policyRows.results ?? []).map((p) => p.id));
+
     const existingRes = await c.env.DB.prepare(
       "SELECT id, policy_id, collection, action FROM _cms_permissions"
     ).all<{ id: string; policy_id: string; collection: string; action: string }>();
@@ -1442,6 +1466,16 @@ async function executeMcpTool(
           400,
           "FAILED_VALIDATION",
           "Each permission requires valid policy_id, collection, and action (create|read|update|delete)."
+        );
+      }
+      if (!validPolicyIds.has(policyId)) {
+        throw new HttpError(400, "INVALID_PAYLOAD", `Policy "${policyId}" does not exist.`);
+      }
+      if (collection.startsWith("_cms_") && collection !== "_cms_files") {
+        throw new HttpError(
+          403,
+          "FORBIDDEN",
+          `Cannot modify RBAC permissions on protected system collection "${collection}" via MCP.`
         );
       }
       const key = `${policyId}::${collection}::${action}`;
@@ -1542,11 +1576,51 @@ async function executeMcpTool(
     }
 
     const results = await c.env.DB.batch<Record<string, unknown>>(stmts);
-    const out = meta.map((m, idx) =>
-      m.op === "delete"
-        ? { op: "delete", collection: m.collection, id: m.id, deleted: true }
-        : { op: m.op, collection: m.collection, data: results[idx]?.results?.[0] ?? null }
-    );
+    const out: Array<Record<string, unknown>> = [];
+    for (let idx = 0; idx < meta.length; idx++) {
+      const m = meta[idx]!;
+      if (m.op === "delete") {
+        out.push({ op: "delete", collection: m.collection, id: m.id, deleted: true });
+        await logActivity(c.env.DB, {
+          action: "delete",
+          collection: m.collection,
+          item: String(m.id ?? ""),
+          user,
+          comment: "Deleted via MCP batch_write",
+        });
+        continue;
+      }
+      const rawRow = (results[idx]?.results?.[0] ?? null) as Record<string, unknown> | null;
+      const colSchema = schema.collections[m.collection];
+      let projected: Record<string, unknown> | null = null;
+      if (rawRow && colSchema) {
+        const hydrated = hydrateRecordScalars(colSchema, rawRow);
+        const readPerm = await getEffectivePermission(c.env.DB, user, colSchema.collection, "read");
+        if (readPerm.allowed) {
+          if (readPerm.fields === "*") {
+            projected = hydrated;
+          } else {
+            const allowed = new Set(readPerm.fields);
+            if (colSchema.primaryKey) allowed.add(colSchema.primaryKey);
+            projected = {};
+            for (const [k, v] of Object.entries(hydrated)) {
+              if (allowed.has(k)) projected[k] = v;
+            }
+          }
+        } else if (colSchema.primaryKey) {
+          projected = { [colSchema.primaryKey]: hydrated[colSchema.primaryKey] };
+        }
+        const pkVal = colSchema.primaryKey ? rawRow[colSchema.primaryKey] : m.id;
+        await logActivity(c.env.DB, {
+          action: m.op === "create" ? "create" : "update",
+          collection: colSchema.collection,
+          item: pkVal !== undefined && pkVal !== null ? String(pkVal) : null,
+          user,
+          comment: `${m.op} via MCP batch_write`,
+        });
+      }
+      out.push({ op: m.op, collection: m.collection, data: projected });
+    }
     return { count: out.length, results: out };
   }
 

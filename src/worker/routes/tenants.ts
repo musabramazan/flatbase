@@ -66,6 +66,9 @@ function serializeTenant(row: RawTenantRow): CmsTenant {
 tenantRoutes.use("*", requireAdmin);
 
 tenantRoutes.get("/", async (c) => {
+  if (c.get("user")?.scoped_tenant) {
+    throw new HttpError(403, "FORBIDDEN", "Tenant-scoped keys cannot list all tenants.");
+  }
   const rows = await c.env.DB.prepare(
     `SELECT t.*, (SELECT COUNT(*) FROM _cms_users u WHERE u.tenant_id = t.id) AS user_count
      FROM _cms_tenants t
@@ -85,6 +88,10 @@ tenantRoutes.get("/:id/usage", async (c) => {
 
   if (!tenant) {
     throw new HttpError(404, "TENANT_NOT_FOUND", `Tenant "${idOrSlug}" not found.`);
+  }
+  const caller = c.get("user");
+  if (caller?.scoped_tenant && caller.tenant_id !== tenant.id) {
+    throw new HttpError(403, "FORBIDDEN", "Scoped tenant keys can only read their own tenant usage.");
   }
 
   const [fileStats, schema] = await Promise.all([
@@ -134,6 +141,9 @@ tenantRoutes.get("/:id/usage", async (c) => {
 });
 
 tenantRoutes.post("/", async (c) => {
+  if (c.get("user")?.scoped_tenant) {
+    throw new HttpError(403, "FORBIDDEN", "Tenant-scoped keys cannot create tenants.");
+  }
   const body = await c.req.json().catch(() => null);
   const parsed = createTenantSchema.safeParse(body);
   if (!parsed.success) {
@@ -178,6 +188,9 @@ tenantRoutes.post("/", async (c) => {
 });
 
 tenantRoutes.patch("/:id", async (c) => {
+  if (c.get("user")?.scoped_tenant) {
+    throw new HttpError(403, "FORBIDDEN", "Tenant-scoped keys cannot modify tenants.");
+  }
   const id = c.req.param("id");
   const existing = await c.env.DB.prepare(`SELECT * FROM _cms_tenants WHERE id = ?`)
     .bind(id)
@@ -234,6 +247,9 @@ tenantRoutes.patch("/:id", async (c) => {
 });
 
 tenantRoutes.delete("/:id", async (c) => {
+  if (c.get("user")?.scoped_tenant) {
+    throw new HttpError(403, "FORBIDDEN", "Tenant-scoped keys cannot delete tenants.");
+  }
   const id = c.req.param("id");
   const res = await c.env.DB.prepare(`DELETE FROM _cms_tenants WHERE id = ?`).bind(id).run();
   if ((res.meta.changes ?? 0) === 0) {

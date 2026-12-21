@@ -9,10 +9,19 @@ import { requireAdmin, requireAuth, type AppVariables } from "../middleware/auth
 
 export const backupRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
-backupRoutes.use("*", requireAuth, requireAdmin);
+backupRoutes.use("*", requireAuth, requireAdmin, async (c, next) => {
+  if (c.get("user")?.scoped_tenant) {
+    throw new HttpError(403, "FORBIDDEN", "Tenant-scoped keys cannot access workspace-wide backups.");
+  }
+  await next();
+});
 
 const BACKUP_PREFIX = "_yunus_backups/";
 const SAFE_KEY_RE = /^[a-zA-Z0-9._-]{1,120}$/;
+
+function isSafeBackupKey(key: string): boolean {
+  return SAFE_KEY_RE.test(key) && !key.includes("..") && key.endsWith(".json");
+}
 
 export interface BackupSummary {
   key: string;
@@ -129,7 +138,7 @@ backupRoutes.get("/:key/download", async (c) => {
     throw new HttpError(503, "R2_NOT_CONFIGURED", "Cloudflare R2 storage is not configured.");
   }
   const key = c.req.param("key");
-  if (!SAFE_KEY_RE.test(key)) {
+  if (!isSafeBackupKey(key)) {
     throw new HttpError(400, "INVALID_PAYLOAD", "Invalid backup key.");
   }
   const obj = await c.env.STORAGE.get(`${BACKUP_PREFIX}${key}`);
@@ -152,7 +161,7 @@ backupRoutes.delete("/:key", async (c) => {
     throw new HttpError(503, "R2_NOT_CONFIGURED", "Cloudflare R2 storage is not configured.");
   }
   const key = c.req.param("key");
-  if (!SAFE_KEY_RE.test(key)) {
+  if (!isSafeBackupKey(key)) {
     throw new HttpError(400, "INVALID_PAYLOAD", "Invalid backup key.");
   }
   await c.env.STORAGE.delete(`${BACKUP_PREFIX}${key}`);
@@ -171,7 +180,7 @@ backupRoutes.post("/:key/restore", async (c) => {
     throw new HttpError(503, "R2_NOT_CONFIGURED", "Cloudflare R2 storage is not configured.");
   }
   const key = c.req.param("key");
-  if (!SAFE_KEY_RE.test(key)) {
+  if (!isSafeBackupKey(key)) {
     throw new HttpError(400, "INVALID_PAYLOAD", "Invalid backup key.");
   }
   const body = (await c.req.json().catch(() => ({}))) as {

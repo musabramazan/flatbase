@@ -296,6 +296,7 @@ authRoutes.post("/refresh", async (c) => {
     mode?: unknown;
   } | null;
 
+  const usedCookie = Boolean(cookieToken);
   let rawToken = cookieToken;
   if (!rawToken && body && typeof body.refresh_token === "string") {
     rawToken = body.refresh_token;
@@ -305,7 +306,14 @@ authRoutes.post("/refresh", async (c) => {
     throw new HttpError(401, "INVALID_CREDENTIALS", "Refresh token missing.");
   }
 
-  const isJsonMode = body?.mode === "json";
+  if (usedCookie && body?.mode === "json") {
+    throw new HttpError(
+      400,
+      "INVALID_PAYLOAD",
+      'Cannot use mode="json" when authenticating with an HttpOnly refresh cookie.'
+    );
+  }
+  const isJsonMode = !usedCookie && body?.mode === "json";
   const tokenHash = await sha256Hex(rawToken);
   const hasGrace = await hasRotationGraceColumns(c.env.DB);
 
@@ -604,14 +612,23 @@ authRoutes.post("/password-reset/request", async (c) => {
   const isAdminCaller = Boolean(caller?.admin_access);
 
   const userRow = await c.env.DB.prepare(
-    "SELECT id, email, status FROM _cms_users WHERE lower(email) = ?"
+    "SELECT id, email, status, tenant_id FROM _cms_users WHERE lower(email) = ?"
   )
     .bind(email)
-    .first<{ id: string; email: string; status: string }>();
+    .first<{ id: string; email: string; status: string; tenant_id?: string | null }>();
 
   if (!userRow || userRow.status !== "active") {
     // Never leak whether an account exists to unauthenticated/non-admin callers
     return c.json({ data: { ok: true } });
+  }
+
+  // Scoped admins (X-Yunus-Tenant) can only initiate resets for users in their scoped tenant
+  if (caller?.scoped_tenant && (!caller.tenant_id || userRow.tenant_id !== caller.tenant_id)) {
+    throw new HttpError(
+      403,
+      "FORBIDDEN",
+      "Scoped tenant keys can only request password resets for users in their own tenant."
+    );
   }
 
   const rawToken = generateSecureToken(32);
@@ -700,6 +717,9 @@ authRoutes.post("/password-reset/confirm", async (c) => {
       `UPDATE _cms_users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`
     ).bind(newHash, resetRow.user_id),
     c.env.DB.prepare(`DELETE FROM _cms_sessions WHERE user_id = ?`).bind(resetRow.user_id),
+    c.env.DB.prepare(
+      `UPDATE _cms_password_resets SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE user_id = ? AND used_at IS NULL`
+    ).bind(resetRow.user_id),
   ]);
 
   await logActivity(c.env.DB, {

@@ -515,10 +515,7 @@ export function createYunusClient(options: YunusClientOptions) {
         );
       },
 
-      sign(
-        fileId: string,
-        optsOrExpiresIn: number | { expires_in?: number; download?: boolean; filename?: string } = 300
-      ) {
+      sign(fileId: string, optsOrExpiresIn: number | { expires_in?: number; download?: boolean; filename?: string } = 300) {
         const body =
           typeof optsOrExpiresIn === "number"
             ? { expires_in: optsOrExpiresIn }

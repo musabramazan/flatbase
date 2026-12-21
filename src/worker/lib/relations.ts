@@ -1198,9 +1198,13 @@ export async function prepareScalarUpdateWithRbac(
     assignments.push(`${quoteIdent("updated_at")} = datetime('now')`);
   }
 
-  const sql = `UPDATE ${quoteIdent(collection.collection)} SET ${assignments.join(", ")} WHERE ${quoteIdent(pkName)} = ? RETURNING *`;
+  const updateWhere = compileFilter(schema, collection, effectiveFilter, ctx, collection.collection);
+  const whereClause = updateWhere.sql
+    ? `${quoteIdent(pkName)} = ? AND (${updateWhere.sql})`
+    : `${quoteIdent(pkName)} = ?`;
+  const sql = `UPDATE ${quoteIdent(collection.collection)} SET ${assignments.join(", ")} WHERE ${whereClause} RETURNING *`;
   return {
-    statement: db.prepare(sql).bind(...values, pkValue),
+    statement: db.prepare(sql).bind(...values, pkValue, ...updateWhere.bindings),
     sql,
     writtenBody: scalarBody,
   };

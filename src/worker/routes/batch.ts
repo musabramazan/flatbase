@@ -154,11 +154,11 @@ batchRoutes.post("/batch", async (c) => {
   const isPublicOrPublishable = !ctx.user || c.get("apiKeyType") === "publishable";
 
   if (isPublicOrPublishable) {
-    enforceRateLimit(c, {
-      namespace: "items:public_batch",
-      max: 20,
-      windowMs: 10 * 60_000,
-    });
+    throw new HttpError(
+      403,
+      "FORBIDDEN",
+      "POST /api/batch requires authentication. Use POST /api/items/:collection for public writes."
+    );
   }
 
   const preparedStmts: D1PreparedStatement[] = [];
@@ -340,6 +340,13 @@ batchRoutes.post("/query/batch", async (c) => {
   const schema = await getSchema(c.env.DB);
   const user = c.get("user");
   const isPublicOrPublishable = !user || c.get("apiKeyType") === "publishable";
+  if (isPublicOrPublishable) {
+    enforceRateLimit(c, {
+      namespace: "items:public_query_batch",
+      max: 30,
+      windowMs: 60_000,
+    });
+  }
   const maxLimit = isPublicOrPublishable ? 100 : 500;
   const ctx: QueryContext = { user, nowIso: new Date().toISOString() };
 

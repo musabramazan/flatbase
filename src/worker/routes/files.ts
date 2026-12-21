@@ -156,7 +156,7 @@ function sanitizeFilename(rawName: string): string {
     .replace(/\0/g, "")
     .replace(/[\r\n"]/g, "")
     .trim();
-  if (!cleaned) return "upload.bin";
+  if (!cleaned || cleaned === "." || cleaned === "..") return "upload.bin";
   if (cleaned.length <= 180) return cleaned;
   const dotIdx = cleaned.lastIndexOf(".");
   if (dotIdx > 0 && cleaned.length - dotIdx <= 16) {
@@ -242,6 +242,39 @@ function parsePagination(rawLimit: string | undefined, rawOffset: string | undef
 
 function normalizeEtag(etag: string): string {
   return etag.replace(/^W\//i, "").trim();
+}
+
+function assertCanAccessFile(
+  user: NonNullable<AppVariables["user"]>,
+  row: RawFileRow,
+  mode: "read" | "write"
+): void {
+  if (user.admin_access && !user.scoped_tenant) return;
+
+  if (user.scoped_tenant) {
+    if (!user.tenant_id || row.tenant_id !== user.tenant_id) {
+      throw new HttpError(403, "FORBIDDEN", "You do not have access to this file.");
+    }
+    return;
+  }
+
+  if (mode === "write") {
+    if (row.uploaded_by !== user.id || (row.tenant_id && row.tenant_id !== user.tenant_id)) {
+      throw new HttpError(403, "FORBIDDEN", "You can only modify files you uploaded.");
+    }
+    return;
+  }
+
+  // Non-admin read / sign
+  if (row.tenant_id) {
+    if (row.tenant_id !== user.tenant_id) {
+      throw new HttpError(403, "FORBIDDEN", "You do not have access to this file.");
+    }
+    return;
+  }
+  if (row.visibility === "private" && row.uploaded_by !== user.id) {
+    throw new HttpError(403, "FORBIDDEN", "You do not have access to this private file.");
+  }
 }
 
 // ---------- FOLDERS ----------
@@ -483,8 +516,12 @@ fileRoutes.put("/files/multipart/part", async (c) => {
   }
 
   const upload = c.env.STORAGE.resumeMultipartUpload(claims.key, claims.uploadId);
+  const MAX_PART_BYTES = 100 * 1024 * 1024; // 100 MB per multipart chunk
   const rawLen = c.req.header("Content-Length");
   const knownLen = rawLen ? Number.parseInt(rawLen, 10) : NaN;
+  if (Number.isFinite(knownLen) && knownLen > MAX_PART_BYTES) {
+    throw new HttpError(400, "PAYLOAD_TOO_LARGE", "Multipart chunk exceeds 100 MB limit.");
+  }
   let partPayload: ReadableStream | ArrayBuffer;
   if (
     Number.isFinite(knownLen) &&
@@ -495,7 +532,11 @@ fileRoutes.put("/files/multipart/part", async (c) => {
     c.req.raw.body.pipeTo(fixed.writable).catch(() => {});
     partPayload = fixed.readable;
   } else {
-    partPayload = await c.req.arrayBuffer();
+    const buf = await c.req.arrayBuffer();
+    if (buf.byteLength > MAX_PART_BYTES) {
+      throw new HttpError(400, "PAYLOAD_TOO_LARGE", "Multipart chunk exceeds 100 MB limit.");
+    }
+    partPayload = buf;
   }
   const uploadedPart = await upload.uploadPart(partNumber, partPayload);
 
@@ -534,13 +575,17 @@ fileRoutes.post("/files/multipart/complete", requireAuth, async (c) => {
   ) {
     throw new HttpError(401, "INVALID_TICKET", "Invalid or expired multipart upload ticket.");
   }
-  if (!user.admin_access && claims.uid !== user.id) {
-    throw new HttpError(403, "FORBIDDEN", "Upload ticket belongs to another user.");
+  if ((!user.admin_access && claims.uid !== user.id) || (user.scoped_tenant && claims.tid !== user.tenant_id)) {
+    throw new HttpError(403, "FORBIDDEN", "Upload ticket belongs to another user or tenant.");
   }
 
   const upload = c.env.STORAGE.resumeMultipartUpload(claims.key, claims.uploadId);
   const sortedParts = [...parsed.data.parts].sort((a, b) => a.partNumber - b.partNumber);
   const completedObj = await upload.complete(sortedParts);
+  if (completedObj.size > MAX_MULTIPART_BYTES) {
+    await c.env.STORAGE.delete(claims.key).catch(() => {});
+    throw new HttpError(400, "PAYLOAD_TOO_LARGE", "Completed upload exceeds 5 GB maximum limit.");
+  }
 
   const fileId = claims.fid;
   const filename = typeof claims.fn === "string" ? claims.fn : "upload.bin";
@@ -645,8 +690,8 @@ fileRoutes.delete("/files/multipart/abort", requireAuth, async (c) => {
   ) {
     throw new HttpError(401, "INVALID_TICKET", "Invalid or expired multipart upload ticket.");
   }
-  if (!user.admin_access && claims.uid !== user.id) {
-    throw new HttpError(403, "FORBIDDEN", "Upload ticket belongs to another user.");
+  if ((!user.admin_access && claims.uid !== user.id) || (user.scoped_tenant && claims.tid !== user.tenant_id)) {
+    throw new HttpError(403, "FORBIDDEN", "Upload ticket belongs to another user or tenant.");
   }
 
   const upload = c.env.STORAGE.resumeMultipartUpload(claims.key, claims.uploadId);
@@ -730,6 +775,20 @@ fileRoutes.put("/files/upload", async (c) => {
   const storage = c.env.STORAGE;
   if (!storage) {
     throw new HttpError(503, "R2_NOT_CONFIGURED", "Cloudflare R2 storage is not enabled.");
+  }
+
+  // Prevent post-completion overwrite of already-uploaded R2 object
+  const existingObj = await storage.head(claims.key);
+  if (existingObj) {
+    throw new HttpError(409, "ALREADY_UPLOADED", "Upload ticket has already been used.");
+  }
+
+  const rawContentLen = c.req.header("Content-Length");
+  if (rawContentLen) {
+    const parsedLen = Number.parseInt(rawContentLen, 10);
+    if (Number.isFinite(parsedLen) && parsedLen > MAX_PRESIGN_BYTES) {
+      throw new HttpError(400, "PAYLOAD_TOO_LARGE", "Upload exceeds maximum allowed size.");
+    }
   }
 
   const rawBody = c.req.raw.body;
@@ -839,9 +898,7 @@ fileRoutes.post("/files/:id/sign", requireAuth, async (c) => {
   }
 
   const user = c.get("user")!;
-  if (!user.admin_access && row.tenant_id && row.tenant_id !== user.tenant_id) {
-    throw new HttpError(403, "FORBIDDEN", "You do not have access to sign this file.");
-  }
+  assertCanAccessFile(user, row, "read");
 
   const body = await c.req.json().catch(() => ({}));
   const parsed = signAssetSchema.safeParse(body ?? {});
@@ -885,9 +942,7 @@ fileRoutes.get("/files/:id", requireAuth, async (c) => {
     throw new HttpError(404, "NOT_FOUND", `File "${id}" not found.`);
   }
   const user = c.get("user")!;
-  if (!user.admin_access && row.tenant_id && row.tenant_id !== user.tenant_id) {
-    throw new HttpError(403, "FORBIDDEN", "You do not have access to this file.");
-  }
+  assertCanAccessFile(user, row, "read");
   return c.json({ data: serializeFileRow(row) });
 });
 
@@ -1114,9 +1169,7 @@ fileRoutes.patch("/files/:id", requireAuth, async (c) => {
     throw new HttpError(404, "NOT_FOUND", `File "${id}" not found.`);
   }
   const user = c.get("user")!;
-  if (!user.admin_access && existing.uploaded_by !== user.id) {
-    throw new HttpError(403, "FORBIDDEN", "You can only update files you uploaded.");
-  }
+  assertCanAccessFile(user, existing, "write");
 
   const body = await c.req.json().catch(() => null);
   const parsed = patchFileSchema.safeParse(body);
@@ -1221,9 +1274,7 @@ fileRoutes.delete("/files/:id", requireAuth, async (c) => {
     throw new HttpError(404, "NOT_FOUND", `File "${id}" not found.`);
   }
   const user = c.get("user")!;
-  if (!user.admin_access && existing.uploaded_by !== user.id) {
-    throw new HttpError(403, "FORBIDDEN", "You can only delete files you uploaded.");
-  }
+  assertCanAccessFile(user, existing, "write");
 
   if (c.env.STORAGE) {
     await c.env.STORAGE.delete(existing.storage_key);
@@ -1262,6 +1313,12 @@ fileRoutes.post("/files/archive", requireAuth, async (c) => {
     );
   }
   const user = c.get("user")!;
+  enforceRateLimit(c, {
+    namespace: "files:archive",
+    max: 10,
+    windowMs: 10 * 60_000,
+    keySuffix: user.id,
+  });
   const body = await c.req.json().catch(() => null);
   const parsed = archiveSchema.safeParse(body);
   if (!parsed.success) {
@@ -1301,6 +1358,16 @@ fileRoutes.post("/files/archive", requireAuth, async (c) => {
       throw new HttpError(403, "FORBIDDEN", `File "${id}" belongs to another tenant.`);
     }
     orderedRows.push(row);
+  }
+
+  const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB (safely below ZIP32 4 GiB limit)
+  const totalArchiveBytes = orderedRows.reduce((sum, r) => sum + Number(r.filesize ?? 0), 0);
+  if (totalArchiveBytes > MAX_ARCHIVE_BYTES) {
+    throw new HttpError(
+      400,
+      "PAYLOAD_TOO_LARGE",
+      "Total archive size exceeds the 2 GB streaming ZIP limit."
+    );
   }
 
   const usedNames = new Set<string>();
@@ -1622,7 +1689,7 @@ async function handleAssetDelivery(c: AppContext, isHead: boolean) {
     "Content-Length": String(obj.size),
     "Accept-Ranges": "bytes",
     ETag: obj.httpEtag,
-    "Cache-Control": cacheControl,
+    "Cache-Control": transformStatus === "fallback" ? "no-store" : cacheControl,
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "sandbox; default-src 'none'",
     "Content-Disposition": `${disposition}; filename="${safeDownloadName}"`,
