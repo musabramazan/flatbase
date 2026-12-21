@@ -246,6 +246,18 @@ export function createYunusClient(options: YunusClientOptions) {
           body: payload ? JSON.stringify(payload) : undefined,
         });
       },
+      requestPasswordReset(email: string) {
+        return request<{ data: { ok: boolean; reset_token?: string; expires_at?: string } }>(
+          "/api/auth/password-reset/request",
+          { method: "POST", body: JSON.stringify({ email }) }
+        );
+      },
+      resetPassword(token: string, password: string) {
+        return request<{ data: { ok: boolean } }>(
+          "/api/auth/password-reset/confirm",
+          { method: "POST", body: JSON.stringify({ token, password }) }
+        );
+      },
     },
 
     tenants: {
@@ -430,6 +442,69 @@ export function createYunusClient(options: YunusClientOptions) {
         return request<{ data: { id: string; url: string; filename_download: string; type: string; filesize: number; visibility: "public" | "private" } }>(
           "/api/files/complete",
           { method: "POST", body: JSON.stringify({ ticket }) }
+        );
+      },
+
+      multipartCreate(payload: {
+        filename: string;
+        content_type?: string;
+        filesize: number;
+        title?: string | null;
+        description?: string | null;
+        folder?: string | null;
+        visibility?: "public" | "private";
+        duration_sec?: number | null;
+        width?: number | null;
+        height?: number | null;
+        fps?: number | null;
+        poster_file_id?: string | null;
+      }) {
+        return request<{ data: { file_id: string; upload_id: string; ticket: string } }>(
+          "/api/files/multipart/create",
+          { method: "POST", body: JSON.stringify(payload) }
+        );
+      },
+
+      multipartUploadPart(ticket: string, partNumber: number, body: BodyInit) {
+        return request<{ data: { partNumber: number; etag: string } }>(
+          \`/api/files/multipart/part?ticket=\${encodeURIComponent(ticket)}&partNumber=\${partNumber}\`,
+          { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body }
+        );
+      },
+
+      multipartComplete(ticket: string, parts: Array<{ partNumber: number; etag: string }>) {
+        return request<{ data: { id: string; url: string; filename_download: string; type: string; filesize: number; visibility: "public" | "private" } }>(
+          "/api/files/multipart/complete",
+          { method: "POST", body: JSON.stringify({ ticket, parts }) }
+        );
+      },
+
+      multipartAbort(ticket: string) {
+        return request<{ data: { aborted: boolean } }>(
+          "/api/files/multipart/abort",
+          { method: "DELETE", body: JSON.stringify({ ticket }) }
+        );
+      },
+
+      update(
+        fileId: string,
+        meta: {
+          title?: string | null;
+          description?: string | null;
+          folder?: string | null;
+          tags?: string[];
+          filename_download?: string;
+          visibility?: "public" | "private";
+          duration_sec?: number | null;
+          width?: number | null;
+          height?: number | null;
+          fps?: number | null;
+          poster_file_id?: string | null;
+        }
+      ) {
+        return request<{ data: Record<string, unknown> }>(
+          \`/api/files/\${encodeURIComponent(fileId)}\`,
+          { method: "PATCH", body: JSON.stringify(meta) }
         );
       },
 

@@ -206,6 +206,74 @@ const SYSTEM_MIGRATIONS: SystemMigrationDef[] = [
         .run();
     },
   },
+  {
+    name: "0004_media_and_password_reset.sql",
+    description:
+      "Media metadata columns (duration_sec, width, height, fps, poster_file_id) on _cms_files and _cms_password_resets table for single-use password reset tokens.",
+    isApplied: async (db) => {
+      const [fileCols, hasResetTable] = await Promise.all([
+        getTableColumns(db, "_cms_files"),
+        tableExists(db, "_cms_password_resets"),
+      ]);
+      return (
+        hasResetTable &&
+        fileCols.has("duration_sec") &&
+        fileCols.has("width") &&
+        fileCols.has("height") &&
+        fileCols.has("fps") &&
+        fileCols.has("poster_file_id")
+      );
+    },
+    apply: async (db) => {
+      await addColumnIfMissing(
+        db,
+        "_cms_files",
+        "duration_sec",
+        `ALTER TABLE _cms_files ADD COLUMN duration_sec REAL`
+      );
+      await addColumnIfMissing(
+        db,
+        "_cms_files",
+        "width",
+        `ALTER TABLE _cms_files ADD COLUMN width INTEGER`
+      );
+      await addColumnIfMissing(
+        db,
+        "_cms_files",
+        "height",
+        `ALTER TABLE _cms_files ADD COLUMN height INTEGER`
+      );
+      await addColumnIfMissing(
+        db,
+        "_cms_files",
+        "fps",
+        `ALTER TABLE _cms_files ADD COLUMN fps REAL`
+      );
+      await addColumnIfMissing(
+        db,
+        "_cms_files",
+        "poster_file_id",
+        `ALTER TABLE _cms_files ADD COLUMN poster_file_id TEXT REFERENCES _cms_files(id) ON DELETE SET NULL`
+      );
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS _cms_password_resets (
+             id TEXT PRIMARY KEY,
+             user_id TEXT NOT NULL REFERENCES _cms_users(id) ON DELETE CASCADE,
+             token_hash TEXT NOT NULL UNIQUE,
+             expires_at TEXT NOT NULL,
+             used_at TEXT,
+             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+           )`
+        )
+        .run();
+      await db
+        .prepare(
+          `CREATE INDEX IF NOT EXISTS idx_cms_password_resets_user ON _cms_password_resets(user_id)`
+        )
+        .run();
+    },
+  },
 ];
 
 export interface SystemMigrationStatus {

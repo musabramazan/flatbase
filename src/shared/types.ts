@@ -408,6 +408,11 @@ export interface CmsFile {
   tags: string[];
   tenant_id?: string | null;
   visibility?: "public" | "private";
+  duration_sec?: number | null;
+  width?: number | null;
+  height?: number | null;
+  fps?: number | null;
+  poster_file_id?: string | null;
   uploaded_by: string | null;
   uploaded_on: string;
   modified_on: string;

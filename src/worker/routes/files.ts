@@ -16,6 +16,26 @@ export const fileRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>()
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB multipart buffer limit
 const MAX_PUBLISHABLE_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB limit for publishable uploads
 const MAX_PRESIGN_BYTES = 250 * 1024 * 1024; // 250 MB direct/streamed upload limit
+const MAX_MULTIPART_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB R2 multipart upload limit
+
+const mediaMetaCache = new WeakMap<D1Database, boolean>();
+async function hasMediaMetadataColumns(db: D1Database): Promise<boolean> {
+  if (mediaMetaCache.get(db) === true) return true;
+  try {
+    const res = await db.prepare("PRAGMA table_info(_cms_files)").all<{ name: string }>();
+    const names = new Set((res.results ?? []).map((r) => r.name));
+    const ok =
+      names.has("duration_sec") &&
+      names.has("width") &&
+      names.has("height") &&
+      names.has("fps") &&
+      names.has("poster_file_id");
+    if (ok) mediaMetaCache.set(db, true);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 const ACTIVE_CONTENT_TYPES = new Set([
   "text/html",
   "application/xhtml+xml",
@@ -48,6 +68,11 @@ interface RawFileRow {
   tags: string | null;
   tenant_id?: string | null;
   visibility?: "public" | "private";
+  duration_sec?: number | null;
+  width?: number | null;
+  height?: number | null;
+  fps?: number | null;
+  poster_file_id?: string | null;
   uploaded_by: string | null;
   uploaded_on: string;
   modified_on: string;
@@ -65,6 +90,43 @@ const patchFileSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(64)).max(25).optional(),
   filename_download: z.string().trim().min(1).max(180).optional(),
   visibility: z.enum(["public", "private"]).optional(),
+  duration_sec: z.number().min(0).max(86400 * 7).nullable().optional(),
+  width: z.number().int().min(1).max(65536).nullable().optional(),
+  height: z.number().int().min(1).max(65536).nullable().optional(),
+  fps: z.number().min(0).max(1000).nullable().optional(),
+  poster_file_id: z.string().trim().min(1).max(120).nullable().optional(),
+});
+
+const multipartCreateSchema = z.object({
+  filename: z.string().trim().min(1).max(180),
+  content_type: z.string().trim().min(1).max(120).default("application/octet-stream"),
+  filesize: z.number().int().min(1).max(MAX_MULTIPART_BYTES),
+  title: z.string().trim().max(255).nullable().optional(),
+  description: z.string().trim().max(2000).nullable().optional(),
+  folder: z.string().trim().min(1).nullable().optional(),
+  visibility: z.enum(["public", "private"]).default("public"),
+  duration_sec: z.number().min(0).max(86400 * 7).nullable().optional(),
+  width: z.number().int().min(1).max(65536).nullable().optional(),
+  height: z.number().int().min(1).max(65536).nullable().optional(),
+  fps: z.number().min(0).max(1000).nullable().optional(),
+  poster_file_id: z.string().trim().min(1).max(120).nullable().optional(),
+});
+
+const multipartCompleteSchema = z.object({
+  ticket: z.string().min(10),
+  parts: z
+    .array(
+      z.object({
+        partNumber: z.number().int().min(1).max(10000),
+        etag: z.string().min(1),
+      })
+    )
+    .min(1)
+    .max(10000),
+});
+
+const multipartAbortSchema = z.object({
+  ticket: z.string().min(10),
 });
 
 const presignSchema = z.object({
@@ -145,6 +207,11 @@ function serializeFileRow(row: RawFileRow): CmsFile {
     tags: parseTagsJson(row.tags),
     tenant_id: row.tenant_id ?? null,
     visibility: row.visibility ?? "public",
+    ...(row.duration_sec !== undefined ? { duration_sec: row.duration_sec } : {}),
+    ...(row.width !== undefined ? { width: row.width } : {}),
+    ...(row.height !== undefined ? { height: row.height } : {}),
+    ...(row.fps !== undefined ? { fps: row.fps } : {}),
+    ...(row.poster_file_id !== undefined ? { poster_file_id: row.poster_file_id } : {}),
     uploaded_by: row.uploaded_by,
     uploaded_on: row.uploaded_on,
     modified_on: row.modified_on,
@@ -311,6 +378,280 @@ fileRoutes.get("/files", requireAuth, async (c) => {
 });
 
 // ---------- LARGE DIRECT / STREAMED R2 UPLOADS ----------
+
+fileRoutes.post("/files/multipart/create", requireAuth, async (c) => {
+  if (!c.env.STORAGE) {
+    throw new HttpError(
+      503,
+      "R2_NOT_CONFIGURED",
+      "Cloudflare R2 storage (STORAGE binding) is not enabled on this Worker."
+    );
+  }
+  const user = c.get("user")!;
+  const body = await c.req.json().catch(() => null);
+  const parsed = multipartCreateSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new HttpError(
+      400,
+      "INVALID_PAYLOAD",
+      parsed.error.issues[0]?.message ?? "Invalid multipart upload request."
+    );
+  }
+
+  const id = crypto.randomUUID();
+  const safeName = sanitizeFilename(parsed.data.filename);
+  const now = new Date();
+  const ym = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+  const storageKey = `uploads/${ym}/${id}-${safeName}`;
+
+  const upload = await c.env.STORAGE.createMultipartUpload(storageKey, {
+    httpMetadata: { contentType: parsed.data.content_type },
+    customMetadata: {
+      file_id: id,
+      uploaded_by: user.id,
+      ...(user.tenant_id ? { tenant_id: user.tenant_id } : {}),
+    },
+  });
+
+  const secret = await resolveJwtSecret(c.env);
+  const { token: ticket } = await signJwt(
+    {
+      sub: id,
+      typ: "r2_multipart",
+      fid: id,
+      uid: user.id,
+      tid: user.tenant_id ?? null,
+      key: storageKey,
+      uploadId: upload.uploadId,
+      fn: safeName,
+      ct: parsed.data.content_type,
+      sz: parsed.data.filesize,
+      title: parsed.data.title ?? null,
+      desc: parsed.data.description ?? null,
+      folder: parsed.data.folder ?? null,
+      vis: parsed.data.visibility,
+      dur: parsed.data.duration_sec ?? null,
+      w: parsed.data.width ?? null,
+      h: parsed.data.height ?? null,
+      fps: parsed.data.fps ?? null,
+      poster: parsed.data.poster_file_id ?? null,
+    },
+    secret,
+    6 * 60 * 60 // 6 hours for large uploads
+  );
+
+  return c.json(
+    {
+      data: {
+        file_id: id,
+        upload_id: upload.uploadId,
+        ticket,
+      },
+    },
+    201
+  );
+});
+
+fileRoutes.put("/files/multipart/part", async (c) => {
+  if (!c.env.STORAGE) {
+    throw new HttpError(503, "R2_NOT_CONFIGURED", "Cloudflare R2 storage is not configured.");
+  }
+  const ticket = c.req.query("ticket")?.trim();
+  const rawPart = c.req.query("partNumber")?.trim();
+  const partNumber = rawPart ? Number.parseInt(rawPart, 10) : NaN;
+
+  if (!ticket) {
+    throw new HttpError(400, "INVALID_PAYLOAD", "Query parameter 'ticket' is required.");
+  }
+  if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
+    throw new HttpError(400, "INVALID_PAYLOAD", "Query parameter 'partNumber' must be between 1 and 10000.");
+  }
+  if (!c.req.raw.body) {
+    throw new HttpError(400, "INVALID_PAYLOAD", "Request body stream is required for part upload.");
+  }
+
+  const secret = await resolveJwtSecret(c.env);
+  const claims = await verifyJwt<Record<string, unknown>>(ticket, secret);
+  if (
+    !claims ||
+    claims.typ !== "r2_multipart" ||
+    typeof claims.key !== "string" ||
+    typeof claims.uploadId !== "string"
+  ) {
+    throw new HttpError(401, "INVALID_TICKET", "Invalid or expired multipart upload ticket.");
+  }
+
+  const upload = c.env.STORAGE.resumeMultipartUpload(claims.key, claims.uploadId);
+  const rawLen = c.req.header("Content-Length");
+  const knownLen = rawLen ? Number.parseInt(rawLen, 10) : NaN;
+  let partPayload: ReadableStream | ArrayBuffer;
+  if (
+    Number.isFinite(knownLen) &&
+    knownLen > 0 &&
+    typeof FixedLengthStream === "function"
+  ) {
+    const fixed = new FixedLengthStream(knownLen);
+    c.req.raw.body.pipeTo(fixed.writable).catch(() => {});
+    partPayload = fixed.readable;
+  } else {
+    partPayload = await c.req.arrayBuffer();
+  }
+  const uploadedPart = await upload.uploadPart(partNumber, partPayload);
+
+  return c.json({
+    data: {
+      partNumber: uploadedPart.partNumber,
+      etag: uploadedPart.etag,
+    },
+  });
+});
+
+fileRoutes.post("/files/multipart/complete", requireAuth, async (c) => {
+  if (!c.env.STORAGE) {
+    throw new HttpError(503, "R2_NOT_CONFIGURED", "Cloudflare R2 storage is not configured.");
+  }
+  const user = c.get("user")!;
+  const body = await c.req.json().catch(() => null);
+  const parsed = multipartCompleteSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new HttpError(
+      400,
+      "INVALID_PAYLOAD",
+      parsed.error.issues[0]?.message ?? "Invalid multipart completion payload."
+    );
+  }
+
+  const secret = await resolveJwtSecret(c.env);
+  const claims = await verifyJwt<Record<string, unknown>>(parsed.data.ticket, secret);
+  if (
+    !claims ||
+    claims.typ !== "r2_multipart" ||
+    typeof claims.fid !== "string" ||
+    typeof claims.key !== "string" ||
+    typeof claims.uploadId !== "string" ||
+    typeof claims.uid !== "string"
+  ) {
+    throw new HttpError(401, "INVALID_TICKET", "Invalid or expired multipart upload ticket.");
+  }
+  if (!user.admin_access && claims.uid !== user.id) {
+    throw new HttpError(403, "FORBIDDEN", "Upload ticket belongs to another user.");
+  }
+
+  const upload = c.env.STORAGE.resumeMultipartUpload(claims.key, claims.uploadId);
+  const sortedParts = [...parsed.data.parts].sort((a, b) => a.partNumber - b.partNumber);
+  const completedObj = await upload.complete(sortedParts);
+
+  const fileId = claims.fid;
+  const filename = typeof claims.fn === "string" ? claims.fn : "upload.bin";
+  const contentType = typeof claims.ct === "string" ? claims.ct : "application/octet-stream";
+  const filesize = completedObj.size;
+  const title = typeof claims.title === "string" ? claims.title : null;
+  const description = typeof claims.desc === "string" ? claims.desc : null;
+  const folder = typeof claims.folder === "string" ? claims.folder : null;
+  const visibility = claims.vis === "private" ? "private" : "public";
+  const tenantId = typeof claims.tid === "string" ? claims.tid : user.tenant_id ?? null;
+
+  const [mt, hasMedia] = await Promise.all([
+    hasMultitenancy(c.env.DB),
+    hasMediaMetadataColumns(c.env.DB),
+  ]);
+
+  if (mt && hasMedia) {
+    await c.env.DB.prepare(
+      `INSERT INTO _cms_files (
+         id, storage_key, filename_download, title, type, filesize, folder, description, tags,
+         tenant_id, visibility, duration_sec, width, height, fps, poster_file_id, uploaded_by
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        fileId,
+        claims.key,
+        filename,
+        title,
+        contentType,
+        filesize,
+        folder,
+        description,
+        "[]",
+        tenantId,
+        visibility,
+        typeof claims.dur === "number" ? claims.dur : null,
+        typeof claims.w === "number" ? claims.w : null,
+        typeof claims.h === "number" ? claims.h : null,
+        typeof claims.fps === "number" ? claims.fps : null,
+        typeof claims.poster === "string" ? claims.poster : null,
+        user.id
+      )
+      .run();
+  } else if (mt) {
+    await c.env.DB.prepare(
+      `INSERT INTO _cms_files (id, storage_key, filename_download, title, type, filesize, folder, description, tags, tenant_id, visibility, uploaded_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(fileId, claims.key, filename, title, contentType, filesize, folder, description, "[]", tenantId, visibility, user.id)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      `INSERT INTO _cms_files (id, storage_key, filename_download, title, type, filesize, folder, description, tags, uploaded_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(fileId, claims.key, filename, title, contentType, filesize, folder, description, "[]", user.id)
+      .run();
+  }
+
+  const created = await c.env.DB.prepare("SELECT * FROM _cms_files WHERE id = ?")
+    .bind(fileId)
+    .first<RawFileRow>();
+  const serialized = serializeFileRow(created!);
+
+  await logActivity(c.env.DB, {
+    action: "upload",
+    collection: "_cms_files",
+    item: fileId,
+    user,
+    payload: { filename, type: contentType, filesize, multipart: true },
+  });
+  dispatchWebhooks(c, {
+    action: "upload",
+    collection: "_cms_files",
+    item: fileId,
+    user,
+    payload: serialized,
+  });
+
+  return c.json({ data: serialized }, 201);
+});
+
+fileRoutes.delete("/files/multipart/abort", requireAuth, async (c) => {
+  if (!c.env.STORAGE) {
+    throw new HttpError(503, "R2_NOT_CONFIGURED", "Cloudflare R2 storage is not configured.");
+  }
+  const user = c.get("user")!;
+  const body = await c.req.json().catch(() => null);
+  const parsed = multipartAbortSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new HttpError(400, "INVALID_PAYLOAD", "Valid multipart ticket is required.");
+  }
+
+  const secret = await resolveJwtSecret(c.env);
+  const claims = await verifyJwt<Record<string, unknown>>(parsed.data.ticket, secret);
+  if (
+    !claims ||
+    claims.typ !== "r2_multipart" ||
+    typeof claims.key !== "string" ||
+    typeof claims.uploadId !== "string" ||
+    typeof claims.uid !== "string"
+  ) {
+    throw new HttpError(401, "INVALID_TICKET", "Invalid or expired multipart upload ticket.");
+  }
+  if (!user.admin_access && claims.uid !== user.id) {
+    throw new HttpError(403, "FORBIDDEN", "Upload ticket belongs to another user.");
+  }
+
+  const upload = c.env.STORAGE.resumeMultipartUpload(claims.key, claims.uploadId);
+  await upload.abort();
+  return c.json({ data: { aborted: true } });
+});
 
 fileRoutes.post("/files/presign", requireAuth, async (c) => {
   const user = c.get("user")!;
@@ -808,9 +1149,44 @@ fileRoutes.patch("/files/:id", requireAuth, async (c) => {
       ? sanitizeFilename(parsed.data.filename_download)
       : existing.filename_download;
   const nextVisibility = parsed.data.visibility ?? existing.visibility ?? "public";
-  const mt = await hasMultitenancy(c.env.DB);
+  const nextDuration =
+    parsed.data.duration_sec !== undefined ? parsed.data.duration_sec : existing.duration_sec ?? null;
+  const nextWidth = parsed.data.width !== undefined ? parsed.data.width : existing.width ?? null;
+  const nextHeight = parsed.data.height !== undefined ? parsed.data.height : existing.height ?? null;
+  const nextFps = parsed.data.fps !== undefined ? parsed.data.fps : existing.fps ?? null;
+  const nextPoster =
+    parsed.data.poster_file_id !== undefined
+      ? parsed.data.poster_file_id
+      : existing.poster_file_id ?? null;
 
-  if (mt) {
+  const [mt, hasMedia] = await Promise.all([
+    hasMultitenancy(c.env.DB),
+    hasMediaMetadataColumns(c.env.DB),
+  ]);
+
+  if (mt && hasMedia) {
+    await c.env.DB.prepare(
+      `UPDATE _cms_files
+       SET title = ?, description = ?, folder = ?, tags = ?, filename_download = ?, visibility = ?,
+           duration_sec = ?, width = ?, height = ?, fps = ?, poster_file_id = ?, modified_on = datetime('now')
+       WHERE id = ?`
+    )
+      .bind(
+        nextTitle,
+        nextDescription,
+        nextFolder,
+        nextTags,
+        nextFilename,
+        nextVisibility,
+        nextDuration,
+        nextWidth,
+        nextHeight,
+        nextFps,
+        nextPoster,
+        id
+      )
+      .run();
+  } else if (mt) {
     await c.env.DB.prepare(
       `UPDATE _cms_files
        SET title = ?, description = ?, folder = ?, tags = ?, filename_download = ?, visibility = ?, modified_on = datetime('now')

@@ -571,3 +571,144 @@ authRoutes.delete("/sessions", requireAuth, async (c) => {
     .run();
   return c.json({ data: { revoked: res.meta?.changes ?? 0 } });
 });
+
+// ---------- PASSWORD RESET (SINGLE-USE HASHED TOKENS) ----------
+
+const PASSWORD_RESET_TTL_SECONDS = 30 * 60; // 30 minutes
+
+const passwordResetRequestSchema = z.object({
+  email: z.string().trim().email().max(255),
+});
+
+const passwordResetConfirmSchema = z.object({
+  token: z.string().trim().min(16).max(256),
+  password: z.string().min(8).max(128),
+});
+
+authRoutes.post("/password-reset/request", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = passwordResetRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new HttpError(400, "FAILED_VALIDATION", "Valid email is required.");
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  enforceRateLimit(c, {
+    namespace: "auth:password_reset",
+    max: 5,
+    windowMs: 15 * 60_000,
+    keySuffix: email,
+  });
+
+  const caller = c.get("user");
+  const isAdminCaller = Boolean(caller?.admin_access);
+
+  const userRow = await c.env.DB.prepare(
+    "SELECT id, email, status FROM _cms_users WHERE lower(email) = ?"
+  )
+    .bind(email)
+    .first<{ id: string; email: string; status: string }>();
+
+  if (!userRow || userRow.status !== "active") {
+    // Never leak whether an account exists to unauthenticated/non-admin callers
+    return c.json({ data: { ok: true } });
+  }
+
+  const rawToken = generateSecureToken(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const resetId = crypto.randomUUID();
+  const expiresAtIso = new Date(Date.now() + PASSWORD_RESET_TTL_SECONDS * 1000).toISOString();
+
+  await c.env.DB.prepare(
+    `INSERT INTO _cms_password_resets (id, user_id, token_hash, expires_at)
+     VALUES (?, ?, ?, ?)`
+  )
+    .bind(resetId, userRow.id, tokenHash, expiresAtIso)
+    .run();
+
+  await logActivity(c.env.DB, {
+    action: "update",
+    collection: "_cms_users",
+    item: userRow.id,
+    user: caller,
+    comment: "Password reset requested",
+  });
+
+  // Only admin/server BFF callers receive the raw token to dispatch branded emails
+  if (isAdminCaller) {
+    return c.json({
+      data: {
+        ok: true,
+        reset_token: rawToken,
+        expires_at: expiresAtIso,
+      },
+    });
+  }
+
+  return c.json({ data: { ok: true } });
+});
+
+authRoutes.post("/password-reset/confirm", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = passwordResetConfirmSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new HttpError(
+      400,
+      "FAILED_VALIDATION",
+      parsed.error.issues[0]?.message ?? "Valid reset token and password (min 8 chars) are required."
+    );
+  }
+
+  enforceRateLimit(c, {
+    namespace: "auth:password_reset_confirm",
+    max: 10,
+    windowMs: 15 * 60_000,
+  });
+
+  const tokenHash = await sha256Hex(parsed.data.token);
+  const resetRow = await c.env.DB.prepare(
+    `SELECT id, user_id, expires_at, used_at
+     FROM _cms_password_resets
+     WHERE token_hash = ?`
+  )
+    .bind(tokenHash)
+    .first<{ id: string; user_id: string; expires_at: string; used_at: string | null }>();
+
+  if (
+    !resetRow ||
+    resetRow.used_at !== null ||
+    new Date(resetRow.expires_at).getTime() <= Date.now()
+  ) {
+    throw new HttpError(400, "INVALID_TOKEN", "Password reset token is invalid or expired.");
+  }
+
+  // Atomically mark token as used to prevent double-spend races
+  const consumed = await c.env.DB.prepare(
+    `UPDATE _cms_password_resets
+     SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+     WHERE id = ? AND used_at IS NULL`
+  )
+    .bind(resetRow.id)
+    .run();
+  if ((consumed.meta?.changes ?? 0) !== 1) {
+    throw new HttpError(400, "INVALID_TOKEN", "Password reset token has already been used.");
+  }
+
+  const newHash = await hashPassword(parsed.data.password);
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE _cms_users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`
+    ).bind(newHash, resetRow.user_id),
+    c.env.DB.prepare(`DELETE FROM _cms_sessions WHERE user_id = ?`).bind(resetRow.user_id),
+  ]);
+
+  await logActivity(c.env.DB, {
+    action: "update",
+    collection: "_cms_users",
+    item: resetRow.user_id,
+    user: null,
+    comment: "Password reset completed (all sessions revoked)",
+  });
+
+  return c.json({ data: { ok: true } });
+});
