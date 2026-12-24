@@ -374,7 +374,7 @@ function shortTime(ts: string): string {
         <RouterLink
           v-if="isAdmin"
           to="/schema?create=1"
-          class="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-primary px-3 text-[13px] font-medium text-primary-ink transition-colors hover:bg-primary-hover"
+          class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-primary px-3 text-[13px] font-medium text-primary-ink transition-colors duration-100 hover:bg-primary-hover"
         >
           <Plus class="h-3.5 w-3.5" />
           <span>New Collection</span>
@@ -382,9 +382,37 @@ function shortTime(ts: string): string {
       </div>
     </div>
 
+    <!-- Dot-Matrix KPI Telemetry Strip -->
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div class="rounded-[12px] bg-surface p-4">
+        <p class="text-[11px] font-medium uppercase tracking-wider text-faint">Collections</p>
+        <p class="font-display mt-2 text-[32px] font-bold leading-none text-ink">
+          {{ schemaStore.userCollections.value.length }}
+        </p>
+      </div>
+      <div class="rounded-[12px] bg-surface p-4">
+        <p class="text-[11px] font-medium uppercase tracking-wider text-faint">Total records</p>
+        <p class="font-display mt-2 text-[32px] font-bold leading-none text-ink">
+          {{ totalRows.toLocaleString() }}
+        </p>
+      </div>
+      <div class="rounded-[12px] bg-surface p-4">
+        <p class="text-[11px] font-medium uppercase tracking-wider text-faint">Relations</p>
+        <p class="font-display mt-2 text-[32px] font-bold leading-none text-ink">
+          {{ userRelations.length }}
+        </p>
+      </div>
+      <div class="rounded-[12px] bg-surface p-4">
+        <p class="text-[11px] font-medium uppercase tracking-wider text-faint">Schema rev</p>
+        <p class="font-display mt-2 text-[32px] font-bold leading-none text-ink">
+          v{{ schemaStore.state.snapshot?.version ?? 1 }}
+        </p>
+      </div>
+    </div>
+
     <!-- Actionable Connect & Runtime Strip -->
     <div
-      class="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-line bg-surface px-4 py-3"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-[16px] bg-surface px-4 py-3.5"
     >
       <div class="flex flex-wrap items-center gap-4 text-[12px] text-muted">
         <span class="inline-flex items-center gap-1.5">
@@ -424,7 +452,7 @@ function shortTime(ts: string): string {
         <div ref="mcpMenuRef" class="relative">
           <button
             type="button"
-            class="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-line bg-ground px-2.5 text-[12px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-raised disabled:opacity-50"
+            class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-raised px-3 text-[12px] font-medium text-ink transition-colors duration-100 hover:bg-active disabled:opacity-50"
             :disabled="mintingMcp"
             @click="mcpMenuOpen = !mcpMenuOpen"
           >
@@ -436,7 +464,7 @@ function shortTime(ts: string): string {
 
           <div
             v-if="mcpMenuOpen"
-            class="absolute right-0 top-9 z-40 w-64 overflow-hidden rounded-[8px] border border-line bg-surface p-1 shadow-lg"
+            class="absolute right-0 top-10 z-40 w-64 overflow-hidden rounded-[12px] bg-subtle p-1.5 shadow-2xl"
           >
             <button
               type="button"
@@ -478,7 +506,7 @@ function shortTime(ts: string): string {
 
         <button
           type="button"
-          class="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-line bg-ground px-2.5 text-[12px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-raised disabled:opacity-50"
+          class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-raised px-3 text-[12px] font-medium text-ink transition-colors duration-100 hover:bg-active disabled:opacity-50"
           :disabled="downloadingSdk"
           @click="downloadSdk"
         >
@@ -488,7 +516,7 @@ function shortTime(ts: string): string {
 
         <RouterLink
           to="/sandbox"
-          class="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-line bg-ground px-2.5 text-[12px] font-medium text-ink transition-colors hover:border-line-strong hover:bg-raised"
+          class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-raised px-3 text-[12px] font-medium text-ink transition-colors duration-100 hover:bg-active"
         >
           <Braces class="h-3.5 w-3.5 text-muted" />
           <span>API Sandbox</span>
@@ -499,7 +527,7 @@ function shortTime(ts: string): string {
     <!-- Pending System Migration Banner (Admin only) -->
     <div
       v-if="isAdmin && pendingMigrations.length > 0"
-      class="flex flex-wrap items-center justify-between gap-4 rounded-[8px] border border-accent-border bg-accent-soft px-4 py-3"
+      class="flex flex-wrap items-center justify-between gap-4 rounded-[16px] bg-accent-soft px-4 py-3.5"
     >
       <div class="min-w-0">
         <p class="text-[13px] font-semibold text-accent-ink">
@@ -518,12 +546,12 @@ function shortTime(ts: string): string {
     <!-- Guided MCP Setup Callout (shown when no API keys exist yet) -->
     <div
       v-if="showMcpCallout"
-      class="rounded-[8px] border border-line bg-surface p-5"
+      class="rounded-[16px] bg-surface p-5"
     >
       <div class="flex items-start justify-between gap-4">
         <div class="flex items-start gap-3">
           <div
-            class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-rule bg-subtle text-accent"
+            class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-raised text-accent"
           >
             <Sparkles class="h-4 w-4" />
           </div>
@@ -605,7 +633,7 @@ function shortTime(ts: string): string {
       <div class="mt-5 grid gap-3 sm:grid-cols-3">
         <RouterLink
           to="/schema?create=1"
-          class="group rounded-[8px] border border-line bg-ground p-4 transition-colors hover:border-line-strong"
+          class="group rounded-[12px] bg-raised p-4 transition-colors duration-100 hover:bg-active"
         >
           <Database class="h-4 w-4 text-accent" />
           <p class="mt-2.5 text-[13px] font-medium text-ink">1. Create a collection</p>
@@ -616,7 +644,7 @@ function shortTime(ts: string): string {
 
         <RouterLink
           to="/access"
-          class="group rounded-[8px] border border-line bg-ground p-4 transition-colors hover:border-line-strong"
+          class="group rounded-[12px] bg-raised p-4 transition-colors duration-100 hover:bg-active"
         >
           <Shield class="h-4 w-4 text-accent" />
           <p class="mt-2.5 text-[13px] font-medium text-ink">2. Configure access</p>
@@ -627,7 +655,7 @@ function shortTime(ts: string): string {
 
         <RouterLink
           to="/settings/tokens"
-          class="group rounded-[8px] border border-line bg-ground p-4 transition-colors hover:border-line-strong"
+          class="group rounded-[12px] bg-raised p-4 transition-colors duration-100 hover:bg-active"
         >
           <Sparkles class="h-4 w-4 text-accent" />
           <p class="mt-2.5 text-[13px] font-medium text-ink">3. Connect SDK or MCP</p>
@@ -639,15 +667,15 @@ function shortTime(ts: string): string {
     </div>
 
     <!-- Main 2-Column Workspace Grid (Collections + Operational Activity) -->
-    <div v-else class="grid gap-6 lg:grid-cols-12">
+    <div v-else class="grid gap-4 lg:grid-cols-12">
       <!-- Left: Collections Launchpad -->
       <section
         :class="[
-          'overflow-hidden rounded-[8px] border border-line bg-surface',
+          'overflow-hidden rounded-[16px] bg-surface',
           isAdmin ? 'lg:col-span-8' : 'lg:col-span-12',
         ]"
       >
-        <div class="flex items-center justify-between border-b border-rule px-4 py-3">
+        <div class="flex items-center justify-between bg-raised/60 px-4 py-3">
           <h2 class="text-[13px] font-semibold text-ink">Collections</h2>
           <RouterLink
             to="/schema"
@@ -658,18 +686,18 @@ function shortTime(ts: string): string {
           </RouterLink>
         </div>
 
-        <div class="divide-y divide-rule">
+        <div class="space-y-0.5 p-2">
           <div
             v-for="col in schemaStore.userCollections.value"
             :key="col.collection"
-            class="group flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-subtle"
+            class="group flex items-center justify-between gap-4 rounded-[10px] px-3 py-2.5 transition-colors duration-100 hover:bg-raised"
           >
             <RouterLink
               :to="`/content/${col.collection}`"
               class="flex min-w-0 flex-1 items-center gap-3"
             >
               <div
-                class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-rule bg-ground text-muted group-hover:text-ink"
+                class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-raised text-muted transition-colors group-hover:bg-active group-hover:text-ink"
               >
                 <component :is="iconForCollection(col.icon)" class="h-4 w-4" />
               </div>
@@ -689,7 +717,7 @@ function shortTime(ts: string): string {
               </span>
               <RouterLink
                 :to="`/content/${col.collection}?create=1`"
-                class="inline-flex h-7 items-center gap-1 rounded-[5px] border border-line bg-ground px-2 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-ink"
+                class="inline-flex h-7 items-center gap-1 rounded-[8px] bg-raised px-2.5 text-[12px] font-medium text-muted transition-colors duration-100 hover:bg-active hover:text-ink"
                 :title="`New ${humanizeName(col.collection)} record`"
               >
                 <Plus class="h-3 w-3" />
@@ -705,20 +733,20 @@ function shortTime(ts: string): string {
         <!-- Failed Flow / Webhook Alerts (only appears when something needs attention) -->
         <div
           v-if="operationalAlerts.length > 0"
-          class="overflow-hidden rounded-[8px] border border-negative-border bg-negative-bg"
+          class="overflow-hidden rounded-[16px] bg-negative-bg"
         >
-          <div class="flex items-center gap-1.5 border-b border-negative-border px-3.5 py-2.5">
+          <div class="flex items-center gap-1.5 px-4 py-3">
             <AlertTriangle class="h-3.5 w-3.5 text-negative-ink" />
             <h2 class="text-[12.5px] font-semibold text-negative-ink">
               Needs attention ({{ operationalAlerts.length }})
             </h2>
           </div>
-          <div class="divide-y divide-negative-border/60">
+          <div class="space-y-1 px-2 pb-2">
             <RouterLink
               v-for="alert in operationalAlerts"
               :key="alert.id"
               :to="alert.to"
-              class="flex items-start gap-2.5 px-3.5 py-2.5 transition-opacity hover:opacity-85"
+              class="flex items-start gap-2.5 rounded-[10px] px-2.5 py-2 transition-opacity hover:opacity-85"
             >
               <Workflow
                 v-if="alert.kind === 'flow'"
@@ -735,8 +763,8 @@ function shortTime(ts: string): string {
         </div>
 
         <!-- Recent Activity Feed -->
-        <div class="overflow-hidden rounded-[8px] border border-line bg-surface">
-          <div class="flex items-center justify-between border-b border-rule px-4 py-3">
+        <div class="overflow-hidden rounded-[16px] bg-surface">
+          <div class="flex items-center justify-between bg-raised/60 px-4 py-3">
             <div class="flex items-center gap-1.5">
               <History class="h-3.5 w-3.5 text-muted" />
               <h2 class="text-[13px] font-semibold text-ink">Recent Activity</h2>
@@ -760,11 +788,11 @@ function shortTime(ts: string): string {
             No recent activity yet.
           </div>
 
-          <div v-else class="divide-y divide-rule">
+          <div v-else class="space-y-0.5 p-2">
             <div
               v-for="entry in recentActivity"
               :key="entry.id"
-              class="flex items-start gap-2.5 px-4 py-2.5"
+              class="flex items-start gap-2.5 rounded-[10px] px-2.5 py-2 transition-colors hover:bg-raised/60"
             >
               <span
                 :class="['mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', dotClassForAction(entry.action)]"

@@ -27,11 +27,11 @@ const emit = defineEmits<{
     <DialogPortal>
       <DialogOverlay class="fixed inset-0 z-50 bg-overlay" />
       <DialogContent
-        class="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-[10px] border border-line bg-surface p-6 shadow-lg focus:outline-none"
+        class="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-[16px] bg-subtle p-6 shadow-2xl focus:outline-none"
       >
         <div class="flex items-start justify-between gap-4">
           <div>
-            <DialogTitle class="text-base font-semibold text-ink">
+            <DialogTitle class="text-base font-semibold tracking-tight text-ink">
               {{ props.title }}
             </DialogTitle>
             <DialogDescription v-if="props.description" class="mt-1.5 text-[13px] text-muted">
@@ -39,7 +39,7 @@ const emit = defineEmits<{
             </DialogDescription>
           </div>
           <DialogClose
-            class="rounded-[6px] p-1 text-faint hover:bg-raised hover:text-ink focus:outline-none"
+            class="rounded-[8px] p-1.5 text-faint transition-colors hover:bg-raised hover:text-ink focus:outline-none"
             aria-label="Close"
           >
             <X class="h-4 w-4" />

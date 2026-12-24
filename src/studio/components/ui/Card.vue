@@ -9,7 +9,7 @@ const props = defineProps<Props>();
 </script>
 
 <template>
-  <div :class="cn('rounded-[8px] border border-line bg-surface', props.class)">
+  <div :class="cn('rounded-[16px] bg-surface', props.class)">
     <slot />
   </div>
 </template>

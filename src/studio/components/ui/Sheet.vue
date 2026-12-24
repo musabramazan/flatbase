@@ -27,11 +27,11 @@ const emit = defineEmits<{
     <DialogPortal>
       <DialogOverlay class="fixed inset-0 z-50 bg-overlay" />
       <DialogContent
-        class="fixed inset-y-2 right-2 z-50 flex w-full max-w-lg flex-col rounded-[10px] border border-line bg-surface shadow-xl focus:outline-none"
+        class="fixed inset-y-3 right-3 z-50 flex w-[calc(100%-1.5rem)] max-w-lg flex-col overflow-hidden rounded-[16px] bg-subtle shadow-2xl focus:outline-none"
       >
-        <div class="flex items-start justify-between border-b border-rule px-5 py-4">
+        <div class="flex items-start justify-between bg-raised px-5 py-4">
           <div>
-            <DialogTitle class="text-[15px] font-semibold text-ink">
+            <DialogTitle class="text-[15px] font-semibold tracking-tight text-ink">
               {{ props.title }}
             </DialogTitle>
             <DialogDescription v-if="props.description" class="mt-0.5 text-xs text-muted">
@@ -39,7 +39,7 @@ const emit = defineEmits<{
             </DialogDescription>
           </div>
           <DialogClose
-            class="rounded-[6px] p-1.5 text-faint hover:bg-raised hover:text-ink focus:outline-none"
+            class="rounded-[8px] p-1.5 text-faint transition-colors hover:bg-active hover:text-ink focus:outline-none"
             aria-label="Close"
           >
             <X class="h-4 w-4" />
@@ -52,7 +52,7 @@ const emit = defineEmits<{
 
         <div
           v-if="$slots.footer"
-          class="rounded-b-[10px] border-t border-rule bg-subtle px-5 py-3"
+          class="bg-raised px-5 py-3.5"
         >
           <slot name="footer" />
         </div>

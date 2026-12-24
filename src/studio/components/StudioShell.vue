@@ -47,9 +47,27 @@ const schemaStore = useSchemaStore();
 const folderStore = useFolderStore();
 const themeStore = useThemeStore();
 
+const SIDEBAR_COLLAPSE_KEY = "yunus:sidebar-collapsed";
 const mobileOpen = ref(false);
 const sidebarCollapsed = ref(false);
 const commandOpen = ref(false);
+
+onMounted(() => {
+  try {
+    sidebarCollapsed.value = localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === "1";
+  } catch {
+    sidebarCollapsed.value = false;
+  }
+});
+
+function toggleSidebarCollapsed() {
+  sidebarCollapsed.value = !sidebarCollapsed.value;
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSE_KEY, sidebarCollapsed.value ? "1" : "0");
+  } catch {
+    // Ignore storage restrictions
+  }
+}
 const navFilter = ref("");
 const userMenuOpen = ref(false);
 const userMenuRef = ref<HTMLElement | null>(null);
@@ -229,16 +247,16 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
 </script>
 
 <template>
-  <div class="flex h-screen w-full flex-col overflow-hidden bg-ground text-ink">
-    <!-- Calm Top-Mode Focus Bar (52px) -->
+  <div class="flex h-screen w-full flex-col gap-2.5 overflow-hidden bg-ground p-2.5 text-ink sm:gap-3 sm:p-3">
+    <!-- Floating Top Utility Bar (56px) -->
     <header
-      class="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-3 sm:px-4"
+      class="flex h-[56px] shrink-0 items-center justify-between gap-4 rounded-[16px] bg-surface px-3 sm:px-4"
     >
       <!-- Left: Brand + 4 Top-Level Modes -->
-      <div class="flex min-w-0 items-center gap-3 sm:gap-5">
+      <div class="flex min-w-0 items-center gap-3 sm:gap-4">
         <button
           type="button"
-          class="flex h-8 w-8 items-center justify-center rounded-[6px] text-muted hover:bg-raised hover:text-ink lg:hidden"
+          class="flex h-8 w-8 items-center justify-center rounded-[8px] text-muted transition-colors duration-100 hover:bg-raised hover:text-ink lg:hidden"
           aria-label="Toggle navigation"
           @click="mobileOpen = !mobileOpen"
         >
@@ -247,7 +265,7 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
 
         <RouterLink
           to="/"
-          class="flex shrink-0 items-center gap-2 rounded-[6px] py-1 transition-opacity hover:opacity-90"
+          class="flex shrink-0 items-center gap-2.5 rounded-[8px] py-1 transition-opacity hover:opacity-90"
         >
           <YunusMark :size="24" />
           <span class="text-[14px] font-semibold tracking-tight text-ink">
@@ -255,15 +273,13 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
           </span>
         </RouterLink>
 
-        <div class="hidden h-4 w-px bg-line sm:block" />
-
-        <nav class="hidden items-center gap-1 sm:flex" aria-label="Workspace modes">
+        <nav class="hidden items-center gap-1 rounded-[10px] bg-ground/70 p-1 sm:flex" aria-label="Workspace modes">
           <RouterLink
             v-for="mode in topModes"
             :key="mode.key"
             :to="mode.to"
             :class="[
-              'rounded-[6px] px-2.5 py-1.5 text-[13px] font-medium transition-colors',
+              'rounded-[8px] px-3 py-1 text-[13px] font-medium transition-colors duration-100',
               activeMode === mode.key
                 ? 'bg-active text-ink'
                 : 'text-muted hover:bg-raised hover:text-ink',
@@ -278,13 +294,13 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
       <div class="flex items-center gap-1.5">
         <button
           type="button"
-          class="flex h-8 items-center gap-2 rounded-[6px] border border-line bg-ground px-2.5 text-[12px] text-muted transition-colors hover:border-line-strong hover:text-ink"
+          class="flex h-8 items-center gap-2 rounded-[8px] bg-raised px-2.5 text-[12px] text-muted transition-colors duration-100 hover:bg-active hover:text-ink"
           @click="commandOpen = true"
         >
           <Search class="h-3.5 w-3.5 text-faint" />
           <span class="hidden md:inline">Jump to...</span>
           <kbd
-            class="hidden rounded-[4px] border border-rule bg-surface px-1 py-px font-mono text-[10px] text-faint sm:inline"
+            class="hidden rounded-[4px] bg-ground px-1.5 py-px font-mono text-[10px] text-faint sm:inline"
           >
             ⌘K
           </kbd>
@@ -292,7 +308,7 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
 
         <button
           type="button"
-          class="flex h-8 w-8 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-raised hover:text-ink"
+          class="flex h-8 w-8 items-center justify-center rounded-[8px] text-muted transition-colors duration-100 hover:bg-raised hover:text-ink"
           title="Refresh schema"
           @click="handleRefresh"
         >
@@ -305,7 +321,7 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
           title="Settings"
           aria-label="Settings"
           :class="[
-            'flex h-8 w-8 items-center justify-center rounded-[6px] transition-colors',
+            'flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors duration-100',
             activeMode === 'settings'
               ? 'bg-active text-ink'
               : 'text-muted hover:bg-raised hover:text-ink',
@@ -318,7 +334,7 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
         <div ref="userMenuRef" class="relative">
           <button
             type="button"
-            class="flex h-8 w-8 items-center justify-center rounded-full border border-line bg-subtle text-[11px] font-semibold text-ink transition-colors hover:border-line-strong"
+            class="flex h-8 w-8 items-center justify-center rounded-full bg-raised text-[11px] font-semibold text-ink transition-colors duration-100 hover:bg-active"
             :title="auth.state.user?.email"
             @click="userMenuOpen = !userMenuOpen"
           >
@@ -327,17 +343,17 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
 
           <div
             v-if="userMenuOpen"
-            class="absolute right-0 top-10 z-50 w-60 overflow-hidden rounded-[8px] border border-line bg-surface shadow-lg"
+            class="absolute right-0 top-10 z-50 w-60 overflow-hidden rounded-[16px] bg-subtle shadow-2xl"
           >
-            <div class="border-b border-rule px-3 py-2.5">
+            <div class="bg-raised px-3.5 py-3">
               <p class="truncate text-[13px] font-medium text-ink">
                 {{ auth.state.user?.first_name || "Admin" }}
                 {{ auth.state.user?.last_name || "" }}
               </p>
-              <p class="truncate text-[11px] text-faint">{{ auth.state.user?.email }}</p>
+              <p class="truncate font-mono text-[11px] text-faint">{{ auth.state.user?.email }}</p>
             </div>
 
-            <div class="border-b border-rule px-3 py-2.5">
+            <div class="px-3.5 py-3">
               <p class="mb-2 text-[11px] font-medium text-muted">Theme</p>
               <div class="grid grid-cols-5 gap-1.5">
                 <button
@@ -346,10 +362,10 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
                   type="button"
                   :title="t.label"
                   :class="[
-                    'flex h-7 items-center justify-center rounded-[5px] border transition-all',
+                    'flex h-7 items-center justify-center rounded-[8px] transition-all',
                     themeStore.resolvedTheme.value === t.id
-                      ? 'border-accent ring-1 ring-accent'
-                      : 'border-line hover:border-line-strong',
+                      ? 'ring-2 ring-accent'
+                      : 'opacity-80 hover:opacity-100',
                   ]"
                   :style="{ backgroundColor: t.swatches.ground }"
                   @click="themeStore.setUserTheme(t.id)"
@@ -362,7 +378,7 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
               </div>
               <button
                 type="button"
-                class="mt-2 flex w-full items-center gap-1.5 rounded-[4px] px-1.5 py-1 text-[11px] text-muted hover:bg-raised hover:text-ink"
+                class="mt-2 flex w-full items-center gap-1.5 rounded-[8px] px-2 py-1.5 text-[11px] text-muted transition-colors hover:bg-raised hover:text-ink"
                 @click="themeStore.setUserTheme(null)"
               >
                 <Monitor class="h-3 w-3" />
@@ -370,10 +386,10 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
               </button>
             </div>
 
-            <div class="p-1.5">
+            <div class="p-2 pt-0">
               <button
                 type="button"
-                class="flex w-full items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-[12px] text-negative-ink hover:bg-negative-bg"
+                class="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12px] text-negative-ink transition-colors hover:bg-negative-bg"
                 @click="handleLogout"
               >
                 <LogOut class="h-3.5 w-3.5" />
@@ -385,8 +401,8 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
       </div>
     </header>
 
-    <!-- Body: Mode-Scoped Left Panel + Main Canvas -->
-    <div class="relative flex min-h-0 flex-1 overflow-hidden">
+    <!-- Body: Floating Collapsible Left Rail + Main Canvas -->
+    <div class="relative flex min-h-0 flex-1 gap-2.5 overflow-hidden sm:gap-3">
       <!-- Mobile Backdrop -->
       <div
         v-if="mobileOpen"
@@ -394,23 +410,23 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
         @click="mobileOpen = false"
       />
 
-      <!-- Single Narrow Mode-Scoped Left Panel -->
+      <!-- Floating Collapsible Left Sidebar (240px expanded / 64px icon rail on lg+) -->
       <aside
         :class="[
-          'fixed inset-y-0 left-0 z-40 flex flex-col border-r border-line bg-surface transition-all duration-150 lg:static lg:translate-x-0',
-          mobileOpen ? 'translate-x-0' : '-translate-x-full',
-          sidebarCollapsed ? 'lg:w-0 lg:overflow-hidden lg:border-r-0' : 'w-[228px]',
+          'fixed inset-y-2.5 left-2.5 z-40 flex flex-col overflow-hidden rounded-[16px] bg-surface transition-[width,transform] duration-150 lg:static lg:inset-auto lg:translate-x-0',
+          mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-[115%]',
+          sidebarCollapsed ? 'w-[240px] lg:w-[64px]' : 'w-[240px]',
         ]"
       >
         <!-- Mobile Drawer Header (mode switcher only shown below sm where top bar hides it) -->
-        <div class="flex items-center justify-between border-b border-rule px-3 py-2.5 lg:hidden">
+        <div class="flex items-center justify-between bg-raised px-3.5 py-2.5 lg:hidden">
           <div class="flex flex-wrap gap-1 sm:hidden">
             <RouterLink
               v-for="mode in topModes"
               :key="mode.key"
               :to="mode.to"
               :class="[
-                'rounded-[5px] px-2 py-1 text-[12px] font-medium',
+                'rounded-[8px] px-2.5 py-1 text-[12px] font-medium',
                 activeMode === mode.key ? 'bg-active text-ink' : 'text-muted',
               ]"
             >
@@ -422,7 +438,7 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
           </span>
           <button
             type="button"
-            class="rounded-[4px] p-1 text-muted hover:text-ink"
+            class="rounded-[8px] p-1 text-muted hover:bg-active hover:text-ink"
             aria-label="Close navigation"
             @click="mobileOpen = false"
           >
@@ -430,7 +446,216 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
           </button>
         </div>
 
-        <div class="flex-1 overflow-y-auto px-2.5 py-3">
+        <!-- Collapsed Desktop Icon Rail (64px) -->
+        <div
+          v-if="sidebarCollapsed"
+          class="hidden flex-1 flex-col items-center gap-1.5 overflow-y-auto px-2 py-3 lg:flex"
+        >
+          <template v-if="activeMode === 'content'">
+            <RouterLink
+              to="/"
+              title="Overview"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'dashboard'
+                  ? 'bg-active text-ink'
+                  : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <LayoutDashboard class="h-4 w-4" />
+              <span
+                v-if="route.name === 'dashboard'"
+                class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent"
+              />
+            </RouterLink>
+
+            <RouterLink
+              to="/files"
+              title="Files"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'files'
+                  ? 'bg-active text-ink'
+                  : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <FolderOpen class="h-4 w-4" />
+              <span
+                v-if="route.name === 'files'"
+                class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent"
+              />
+            </RouterLink>
+
+            <div class="my-1 h-px w-6 bg-raised" />
+
+            <RouterLink
+              v-for="col in schemaStore.userCollections.value"
+              :key="col.collection"
+              :to="`/content/${col.collection}`"
+              :title="`${humanizeName(col.collection)} (${col.rowCount ?? 0})`"
+              :class="[
+                'relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'collection' && route.params.collection === col.collection
+                  ? 'bg-active text-ink'
+                  : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <component :is="iconForCollection(col.icon)" class="h-4 w-4" />
+              <span
+                v-if="route.name === 'collection' && route.params.collection === col.collection"
+                class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent"
+              />
+            </RouterLink>
+          </template>
+
+          <template v-else-if="activeMode === 'schema'">
+            <RouterLink
+              to="/schema"
+              title="Schema Studio"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'schema' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <Database class="h-4 w-4" />
+              <span v-if="route.name === 'schema'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+            <RouterLink
+              to="/sandbox"
+              title="API Sandbox"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'sandbox' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <Braces class="h-4 w-4" />
+              <span v-if="route.name === 'sandbox'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+            <RouterLink
+              v-if="isAdmin"
+              to="/sql"
+              title="SQL Console"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'sql' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <Terminal class="h-4 w-4" />
+              <span v-if="route.name === 'sql'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+          </template>
+
+          <template v-else-if="activeMode === 'access'">
+            <RouterLink
+              to="/access"
+              title="Roles, Rules & Tenants"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'access' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <Shield class="h-4 w-4" />
+              <span v-if="route.name === 'access'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+            <RouterLink
+              to="/settings/tokens"
+              title="Scoped API Keys"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'settings-tokens' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <KeyRound class="h-4 w-4" />
+              <span v-if="route.name === 'settings-tokens'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+            <RouterLink
+              to="/settings/migrate"
+              title="Migrate Instance"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'settings-migrate' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <ArrowRightLeft class="h-4 w-4" />
+              <span v-if="route.name === 'settings-migrate'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+          </template>
+
+          <template v-else-if="activeMode === 'automate'">
+            <RouterLink
+              to="/flows"
+              title="Flows"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'flows' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <Workflow class="h-4 w-4" />
+              <span v-if="route.name === 'flows'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+            <RouterLink
+              to="/webhooks"
+              title="Webhooks"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'webhooks' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <Webhook class="h-4 w-4" />
+              <span v-if="route.name === 'webhooks'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+            <RouterLink
+              to="/activity"
+              title="Activity Log"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'activity' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <History class="h-4 w-4" />
+              <span v-if="route.name === 'activity'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+          </template>
+
+          <template v-else>
+            <RouterLink
+              to="/settings"
+              title="General & MCP"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'settings' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <SlidersHorizontal class="h-4 w-4" />
+              <span v-if="route.name === 'settings'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+            <RouterLink
+              to="/settings/tokens"
+              title="Scoped API Keys"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'settings-tokens' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <KeyRound class="h-4 w-4" />
+              <span v-if="route.name === 'settings-tokens'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+            <RouterLink
+              to="/settings/migrate"
+              title="Migrate Instance"
+              :class="[
+                'relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors duration-100',
+                route.name === 'settings-migrate' ? 'bg-active text-ink' : 'text-muted hover:bg-raised hover:text-ink',
+              ]"
+            >
+              <ArrowRightLeft class="h-4 w-4" />
+              <span v-if="route.name === 'settings-migrate'" class="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" />
+            </RouterLink>
+          </template>
+        </div>
+
+        <!-- Expanded Navigation Content -->
+        <div :class="['flex-1 overflow-y-auto px-2.5 py-3', sidebarCollapsed && 'lg:hidden']">
           <!-- MODE 1: CONTENT -->
           <template v-if="activeMode === 'content'">
             <div class="space-y-0.5">
@@ -802,33 +1027,32 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
           </template>
         </div>
 
-        <!-- Quiet Collapse Footer -->
-        <div class="hidden items-center justify-between border-t border-rule px-3 py-2 lg:flex">
-          <span class="truncate font-mono text-[11px] text-faint">yunus-db</span>
+        <!-- Quiet Collapse / Expand Footer -->
+        <div
+          :class="[
+            'hidden items-center bg-raised/50 px-3 py-2.5 lg:flex',
+            sidebarCollapsed ? 'justify-center' : 'justify-between',
+          ]"
+        >
+          <span v-if="!sidebarCollapsed" class="flex items-center gap-1.5 truncate font-mono text-[11px] text-faint">
+            <span class="h-1.5 w-1.5 rounded-full bg-positive" />
+            <span>yunus-db</span>
+          </span>
           <button
             type="button"
-            class="rounded-[5px] p-1 text-faint transition-colors hover:bg-raised hover:text-ink"
-            title="Collapse sidebar"
-            @click="sidebarCollapsed = true"
+            class="flex h-7 w-7 items-center justify-center rounded-[8px] text-faint transition-colors duration-100 hover:bg-active hover:text-ink"
+            :title="sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+            :aria-label="sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+            @click="toggleSidebarCollapsed"
           >
-            <PanelLeftClose class="h-3.5 w-3.5" />
+            <PanelLeftOpen v-if="sidebarCollapsed" class="h-4 w-4" />
+            <PanelLeftClose v-else class="h-4 w-4" />
           </button>
         </div>
       </aside>
 
-      <!-- Floating Expand Trigger when Sidebar is Collapsed -->
-      <button
-        v-if="sidebarCollapsed"
-        type="button"
-        class="fixed bottom-4 left-4 z-20 hidden h-8 w-8 items-center justify-center rounded-[6px] border border-line bg-surface text-muted shadow-sm transition-colors hover:text-ink lg:flex"
-        title="Expand sidebar"
-        @click="sidebarCollapsed = false"
-      >
-        <PanelLeftOpen class="h-4 w-4" />
-      </button>
-
       <!-- Main Workspace Canvas -->
-      <main class="min-w-0 flex-1 overflow-y-auto px-5 py-6 lg:px-8">
+      <main class="min-w-0 flex-1 overflow-y-auto rounded-[16px] px-3 py-4 sm:px-5 sm:py-5 lg:px-7">
         <RouterView />
       </main>
     </div>

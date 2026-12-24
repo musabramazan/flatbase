@@ -36,7 +36,7 @@ const emit = defineEmits<{
     :aria-label="props.ariaLabel"
     :class="
       cn(
-        'inline-flex items-center rounded-[6px] border border-line bg-ground p-0.5',
+        'inline-flex items-center rounded-[8px] bg-raised p-0.5',
         props.class
       )
     "
@@ -51,7 +51,7 @@ const emit = defineEmits<{
       :title="opt.title || opt.label"
       @click="emit('update:modelValue', opt.value)"
       :class="[
-        'inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[4px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30',
+        'inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] font-medium transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30',
         props.size === 'sm' ? 'h-6 px-2 text-[11px]' : 'h-7 px-2.5 text-xs',
         !opt.label && (props.size === 'sm' ? 'w-6 px-0' : 'w-7 px-0'),
         props.mono && 'font-mono',

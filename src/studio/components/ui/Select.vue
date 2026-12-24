@@ -84,8 +84,8 @@ function onValueChange(val: AcceptableValue) {
       :aria-label="props.ariaLabel"
       :class="
         cn(
-          'inline-flex w-full items-center justify-between gap-2 rounded-[6px] border border-control bg-surface text-ink leading-none transition-colors hover:border-faint/60 focus-visible:border-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20 data-[state=open]:border-ink data-[state=open]:ring-2 data-[state=open]:ring-accent/20 data-[placeholder]:text-faint disabled:cursor-not-allowed disabled:bg-ground disabled:text-muted cursor-pointer',
-          props.size === 'sm' ? 'h-7 px-2 text-xs' : 'h-8 px-2.5 text-[13px]',
+          'inline-flex w-full items-center justify-between gap-2 rounded-[8px] border border-transparent bg-raised text-ink leading-none transition-colors duration-100 hover:bg-active/60 focus-visible:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20 data-[state=open]:border-accent/60 data-[state=open]:ring-2 data-[state=open]:ring-accent/20 data-[placeholder]:text-faint disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
+          props.size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-9 px-3 text-[13px]',
           props.class
         )
       "
@@ -103,7 +103,7 @@ function onValueChange(val: AcceptableValue) {
         position="popper"
         :side-offset="4"
         align="start"
-        class="z-[80] min-w-[var(--reka-select-trigger-width)] max-h-64 overflow-hidden rounded-[8px] border border-line bg-surface p-1 text-ink shadow-lg"
+        class="z-[80] min-w-[var(--reka-select-trigger-width)] max-h-64 overflow-hidden rounded-[12px] bg-active p-1.5 text-ink shadow-xl"
       >
         <SelectViewport class="max-h-60 space-y-0.5 overflow-y-auto">
           <SelectItem

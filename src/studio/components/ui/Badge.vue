@@ -4,15 +4,15 @@ import { type VariantProps, cva } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium leading-tight",
+  "inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium leading-tight",
   {
     variants: {
       variant: {
         default: "bg-primary text-primary-ink",
         neutral: "bg-neutral-bg text-neutral-ink",
         secondary: "bg-neutral-bg text-neutral-ink",
-        outline: "border border-line bg-surface text-muted",
-        accent: "border border-accent-border bg-accent-soft text-accent-ink",
+        outline: "bg-raised text-muted",
+        accent: "bg-accent-soft text-accent-ink",
         positive: "bg-positive-bg text-positive-ink",
         success: "bg-positive-bg text-positive-ink",
         warning: "bg-warning-bg text-warning-ink",
@@ -64,7 +64,7 @@ const dotColorClass = computed(() => {
     :class="
       cn(
         props.dot
-          ? 'inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-rule bg-surface px-1.5 py-0.5 text-[11px] font-medium leading-tight text-ink'
+          ? 'inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full bg-raised px-2.5 py-0.5 text-[11px] font-medium leading-tight text-ink'
           : badgeVariants({ variant: props.variant }),
         props.class
       )

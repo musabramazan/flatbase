@@ -36,7 +36,7 @@ function onInput(event: Event) {
     @input="onInput"
     :class="
       cn(
-        'flex w-full rounded-[6px] border border-control bg-surface px-3 py-2 text-[13px] text-ink transition-colors placeholder:text-faint focus-visible:border-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20 disabled:cursor-not-allowed disabled:bg-ground disabled:text-muted',
+        'flex w-full rounded-[8px] border border-transparent bg-raised px-3 py-2 text-[13px] text-ink transition-colors duration-100 placeholder:text-faint hover:bg-active/60 focus-visible:border-accent/60 focus-visible:bg-ground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20 disabled:cursor-not-allowed disabled:opacity-50',
         props.class
       )
     "

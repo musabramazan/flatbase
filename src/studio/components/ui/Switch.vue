@@ -24,13 +24,13 @@ const emit = defineEmits<{
     @update:model-value="(val) => emit('update:modelValue', Boolean(val))"
     :class="
       cn(
-        'peer inline-flex h-[18px] w-8 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=unchecked]:bg-control',
+        'peer inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full p-[3px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-accent data-[state=unchecked]:bg-active',
         props.class
       )
     "
   >
     <SwitchThumb
-      class="pointer-events-none block h-3.5 w-3.5 rounded-full bg-primary-ink ring-0 transition-transform data-[state=checked]:translate-x-3.5 data-[state=unchecked]:translate-x-0"
+      class="pointer-events-none block h-4 w-4 rounded-full bg-white ring-0 transition-transform duration-100 data-[state=checked]:translate-x-[18px] data-[state=unchecked]:translate-x-0"
     />
   </SwitchRoot>
 </template>

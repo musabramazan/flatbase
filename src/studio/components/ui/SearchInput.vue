@@ -51,7 +51,7 @@ function clear() {
       @input="onInput"
       :class="
         cn(
-          'w-full rounded-[6px] border border-control bg-surface text-ink transition-colors placeholder:text-faint focus-visible:border-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20 disabled:cursor-not-allowed disabled:bg-ground disabled:text-muted',
+          'w-full rounded-[8px] border border-transparent bg-raised text-ink transition-colors duration-100 placeholder:text-faint hover:bg-active/60 focus-visible:border-accent/60 focus-visible:bg-ground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/20 disabled:cursor-not-allowed disabled:opacity-50',
           props.size === 'sm' ? 'h-7 pl-7 pr-6 text-xs' : 'h-8 pl-8 pr-7 text-[13px]',
           props.inputClass
         )

@@ -183,11 +183,11 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
-  <div class="border-t border-rule bg-surface">
+  <div class="overflow-hidden rounded-[16px] bg-surface">
     <div class="overflow-x-auto">
       <table class="w-full border-collapse text-left text-[13px]">
         <thead class="sticky top-0 z-10">
-          <tr class="h-8 border-b border-rule bg-surface text-[11px] font-medium text-faint">
+          <tr class="h-9 bg-raised text-[11px] font-medium uppercase tracking-wider text-faint">
             <th v-if="props.collection.primaryKey" class="w-9 pl-2 pr-1 align-middle">
               <div class="flex items-center">
                 <Checkbox
@@ -234,7 +234,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
           </tr>
         </thead>
 
-        <tbody class="divide-y divide-rule">
+        <tbody>
           <template v-if="props.loading">
             <tr
               v-for="rowIdx in 6"
@@ -282,13 +282,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
             v-for="(item, idx) in props.items"
             :key="rowKey(item, idx)"
             :class="[
-              'group transition-colors cursor-pointer',
-              props.density === 'compact' ? 'h-8' : 'h-10',
+              'group transition-colors duration-100 cursor-pointer',
+              props.density === 'compact' ? 'h-9' : 'h-11',
               props.selectedKeys.includes(rowKey(item, idx))
-                ? 'bg-subtle shadow-[inset_2px_0_0_var(--accent)]'
+                ? 'bg-raised shadow-[inset_2px_0_0_var(--accent)]'
                 : focusedIndex === idx
-                  ? 'bg-subtle shadow-[inset_2px_0_0_var(--control)]'
-                  : 'hover:bg-subtle',
+                  ? 'bg-raised/70 shadow-[inset_2px_0_0_var(--control)]'
+                  : 'hover:bg-raised/50',
             ]"
             @mouseenter="focusedIndex = idx"
             @click="emit('edit', item)"

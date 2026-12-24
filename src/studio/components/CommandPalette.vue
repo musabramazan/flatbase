@@ -307,14 +307,14 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
     <DialogPortal>
       <DialogOverlay class="fixed inset-0 z-50 bg-overlay" />
       <DialogContent
-        class="fixed left-1/2 top-[18%] z-50 w-full max-w-[540px] -translate-x-1/2 overflow-hidden rounded-[10px] border border-line bg-surface shadow-xl focus:outline-none"
+        class="fixed left-1/2 top-[16%] z-50 w-[calc(100%-2rem)] max-w-[560px] -translate-x-1/2 overflow-hidden rounded-[16px] bg-subtle shadow-2xl focus:outline-none"
       >
         <DialogTitle class="sr-only">Command palette</DialogTitle>
         <DialogDescription class="sr-only">
           Search collections, create records, or jump to a studio view.
         </DialogDescription>
 
-        <div class="flex items-center gap-2.5 border-b border-rule px-4 py-3">
+        <div class="flex items-center gap-2.5 bg-raised px-4 py-3.5">
           <Search class="h-4 w-4 shrink-0 text-faint" />
           <input
             ref="inputRef"
@@ -325,7 +325,7 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
             @keydown="onInputKeydown"
           />
           <kbd
-            class="rounded-[4px] border border-line bg-ground px-1.5 py-0.5 font-mono text-[11px] text-muted"
+            class="rounded-[4px] bg-ground px-1.5 py-0.5 font-mono text-[11px] text-muted"
           >
             Esc
           </kbd>
@@ -354,10 +354,10 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
                   @mouseenter="activeIndex = item.flatIndex"
                   @click="runItem(item)"
                   :class="[
-                    'flex w-full items-center justify-between gap-3 rounded-[6px] px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer',
+                    'flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left text-[13px] transition-colors duration-100 cursor-pointer',
                     activeIndex === item.flatIndex
-                      ? 'bg-ground text-ink'
-                      : 'text-muted hover:bg-subtle',
+                      ? 'bg-active text-ink'
+                      : 'text-muted hover:bg-raised',
                   ]"
                 >
                   <span class="flex items-center gap-2.5 truncate">

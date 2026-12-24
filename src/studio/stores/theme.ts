@@ -19,14 +19,14 @@ export const STUDIO_THEMES: ThemeMeta[] = [
   {
     id: "paper",
     label: "Paper",
-    description: "Warm editorial light with crisp ink",
+    description: "Crisp Swiss paper light with surgical red accent",
     mode: "light",
     swatches: {
-      ground: "#f5f5f3",
+      ground: "#eeedf7",
       surface: "#ffffff",
-      border: "#e6e5e1",
-      ink: "#141413",
-      accent: "#d9580e",
+      border: "#e8e7f1",
+      ink: "#1a1b22",
+      accent: "#d71921",
     },
   },
   {
@@ -45,14 +45,14 @@ export const STUDIO_THEMES: ThemeMeta[] = [
   {
     id: "obsidian",
     label: "Obsidian",
-    description: "Linear-inspired matte graphite dark",
+    description: "Industrial graphite dark with surgical crimson",
     mode: "dark",
     swatches: {
-      ground: "#0e0f11",
-      surface: "#141518",
-      border: "#252830",
-      ink: "#f2f3f5",
-      accent: "#7c86ff",
+      ground: "#0d0e15",
+      surface: "#12131a",
+      border: "#1e1f26",
+      ink: "#e3e1ec",
+      accent: "#d71921",
     },
   },
   {
