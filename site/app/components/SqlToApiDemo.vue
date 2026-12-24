@@ -68,17 +68,20 @@ const parsed = computed(() => {
 
   const hasTenant = columns.some((c) => c.isTenant);
   const fields = columns.slice(0, 4).map((c) => (c.ref ? `${c.name}.id` : c.name));
-  const sdk = `const { data } = await yunus.items("${table}").list({\n  fields: [${fields.map((f) => `"${f}"`).join(", ")}]\n});`;
+  const filterLine = hasTenant
+    ? `\n  filter: { status: { _eq: "published" } }, // $CURRENT_TENANT injected server-side`
+    : `\n  limit: 25,`;
+  const sdk = `// Auto-generated typed SDK + /api/items/${table} & /api/batch\nconst { data, meta } = await yunus.items("${table}").list({\n  fields: [${fields.map((f) => `"${f}"`).join(", ")}],${filterLine}\n});`;
 
   return { table, columns, hasTenant, sdk };
 });
 </script>
 
 <template>
-  <div class="grid gap-6 lg:grid-cols-2">
+  <div class="grid gap-4 lg:grid-cols-2">
     <!-- Left: Raw SQLite Input -->
-    <div class="flex flex-col rounded-xl border border-default bg-elevated/60 overflow-hidden">
-      <div class="flex items-center justify-between border-b border-default bg-muted/50 px-4 py-2.5">
+    <div class="flex flex-col overflow-hidden rounded-[16px] bg-elevated">
+      <div class="flex items-center justify-between bg-accented px-4 py-3">
         <div class="flex items-center gap-2 text-xs font-medium text-highlighted">
           <UIcon name="i-lucide-database" class="size-4 text-primary" />
           <span>SQLite DDL (D1)</span>
@@ -90,7 +93,7 @@ const parsed = computed(() => {
             :label="key"
             size="xs"
             :color="activePreset === key ? 'primary' : 'neutral'"
-            :variant="activePreset === key ? 'soft' : 'ghost'"
+            :variant="activePreset === key ? 'solid' : 'ghost'"
             @click="selectPreset(key)"
           />
         </div>
@@ -100,30 +103,32 @@ const parsed = computed(() => {
         v-model="sqlText"
         spellcheck="false"
         aria-label="SQLite CREATE TABLE SQL"
-        class="min-h-[240px] flex-1 resize-none bg-default/70 p-4 font-mono text-xs leading-relaxed text-default focus:outline-none"
+        class="min-h-[240px] flex-1 resize-none bg-muted/60 p-4 font-mono text-xs leading-relaxed text-default focus:outline-none"
       />
     </div>
 
     <!-- Right: Instant Introspected Edge API -->
-    <div class="flex flex-col rounded-xl border border-default bg-elevated/60 overflow-hidden">
-      <div class="flex items-center justify-between border-b border-default bg-muted/50 px-4 py-2.5">
+    <div class="flex flex-col overflow-hidden rounded-[16px] bg-elevated">
+      <div class="flex items-center justify-between bg-accented px-4 py-3">
         <div class="flex items-center gap-2 text-xs font-medium text-highlighted">
           <UIcon name="i-lucide-webhook" class="size-4 text-primary" />
           <span class="font-mono">/api/items/{{ parsed.table }}</span>
         </div>
-        <UBadge
-          :label="parsed.hasTenant ? 'Tenant Isolated' : 'Single-Tenant'"
-          :color="parsed.hasTenant ? 'primary' : 'neutral'"
-          variant="subtle"
-          size="xs"
-        />
+        <span
+          :class="[
+            'rounded-full px-2.5 py-0.5 font-mono text-[11px]',
+            parsed.hasTenant ? 'bg-primary/15 text-primary' : 'bg-muted text-muted',
+          ]"
+        >
+          {{ parsed.hasTenant ? "Tenant isolated" : "Single-tenant" }}
+        </span>
       </div>
 
-      <div class="divide-y divide-default bg-default/40">
+      <div class="space-y-1 p-3">
         <div
           v-for="col in parsed.columns"
           :key="col.name"
-          class="flex items-center justify-between px-4 py-2 text-xs"
+          class="flex items-center justify-between rounded-[8px] bg-muted/70 px-3 py-2 text-xs"
         >
           <span class="font-medium text-highlighted">{{ col.name }}</span>
           <span class="font-mono text-muted">{{ col.badge }}</span>
@@ -131,7 +136,7 @@ const parsed = computed(() => {
       </div>
 
       <pre
-        class="mt-auto border-t border-default bg-default/80 p-4 font-mono text-xs leading-relaxed text-default overflow-x-auto"
+        class="mt-auto overflow-x-auto bg-muted/80 p-4 font-mono text-xs leading-relaxed text-default"
       ><code>{{ parsed.sdk }}</code></pre>
     </div>
   </div>

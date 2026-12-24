@@ -30,7 +30,7 @@ const restOutput = computed(() => {
 
   const item: Record<string, unknown> = {
     id: 42,
-    title: "Zero-lock-in D1 schema introspection",
+    title: "Runtime D1 schema introspection",
   };
   if (hydrateAuthor.value) {
     item.author_id = { name: "Amina Patel" };
@@ -86,20 +86,16 @@ const mcpOutput = computed(() => {
 
 const tabs = [
   { id: "rest", label: "REST API", icon: "i-lucide-braces" },
-  { id: "rbac", label: "RBAC Rule", icon: "i-lucide-shield-check" },
+  { id: "rbac", label: "RBAC rule", icon: "i-lucide-shield-check" },
   { id: "realtime", label: "Realtime", icon: "i-lucide-radio" },
-  { id: "mcp", label: "MCP Server", icon: "i-lucide-sparkles" },
+  { id: "mcp", label: "MCP server", icon: "i-lucide-sparkles" },
 ] as const;
 </script>
 
 <template>
-  <div
-    class="rounded-xl border border-default bg-elevated/80 shadow-2xl ring-1 ring-primary/15 overflow-hidden backdrop-blur"
-  >
+  <div class="overflow-hidden rounded-[16px] bg-elevated">
     <!-- Top Studio Chrome -->
-    <div
-      class="flex flex-wrap items-center justify-between gap-3 border-b border-default bg-muted/60 px-4 py-3"
-    >
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-accented px-4 py-3">
       <div class="flex items-center gap-1.5">
         <UButton
           v-for="tab in tabs"
@@ -108,26 +104,26 @@ const tabs = [
           :icon="tab.icon"
           size="xs"
           :color="activeTab === tab.id ? 'primary' : 'neutral'"
-          :variant="activeTab === tab.id ? 'soft' : 'ghost'"
+          :variant="activeTab === tab.id ? 'solid' : 'ghost'"
           @click="activeTab = tab.id"
         />
       </div>
 
-      <div class="flex items-center gap-2 text-xs text-muted">
-        <span class="size-2 rounded-full bg-primary animate-pulse" />
-        <span class="font-mono">D1 Edge · 4 ms</span>
+      <div class="flex items-center gap-2 font-mono text-xs text-muted">
+        <span class="size-2 rounded-full bg-primary" />
+        <span>D1 EDGE · 4 ms</span>
       </div>
     </div>
 
     <!-- Interactive Query / Policy Toggles -->
     <div
       v-if="activeTab !== 'realtime'"
-      class="flex flex-wrap items-center gap-2 border-b border-muted bg-default/50 px-4 py-2.5"
+      class="flex flex-wrap items-center gap-2 bg-muted px-4 py-2.5"
     >
       <UButton
         size="xs"
         :color="onlyPublished ? 'primary' : 'neutral'"
-        :variant="onlyPublished ? 'subtle' : 'outline'"
+        :variant="onlyPublished ? 'soft' : 'ghost'"
         icon="i-lucide-filter"
         label="status = published"
         @click="onlyPublished = !onlyPublished"
@@ -135,7 +131,7 @@ const tabs = [
       <UButton
         size="xs"
         :color="scopeTenant ? 'primary' : 'neutral'"
-        :variant="scopeTenant ? 'subtle' : 'outline'"
+        :variant="scopeTenant ? 'soft' : 'ghost'"
         icon="i-lucide-building-2"
         label="$CURRENT_TENANT"
         @click="scopeTenant = !scopeTenant"
@@ -143,7 +139,7 @@ const tabs = [
       <UButton
         size="xs"
         :color="hydrateAuthor ? 'primary' : 'neutral'"
-        :variant="hydrateAuthor ? 'subtle' : 'outline'"
+        :variant="hydrateAuthor ? 'soft' : 'ghost'"
         icon="i-lucide-git-branch"
         label="author_id.name"
         @click="hydrateAuthor = !hydrateAuthor"
@@ -151,59 +147,63 @@ const tabs = [
     </div>
 
     <!-- Content Body -->
-    <div v-if="activeTab === 'realtime'" class="p-4 space-y-3 bg-default/70">
-      <div class="flex items-center justify-between">
+    <div v-if="activeTab === 'realtime'" class="space-y-3 bg-muted/60 p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="text-xs text-muted">
-          Room: <span class="font-mono text-default">{{ scopeTenant ? "acme-studio:posts" : "posts" }}</span>
-          · Durable Object WebSocket Hibernation
+          Room:
+          <span class="font-mono text-highlighted">{{
+            scopeTenant ? "acme-studio:posts" : "posts"
+          }}</span>
+          · <span class="font-mono">filter: { status: "published" }</span> · Durable Object
+          WebSocket Hibernation
         </div>
         <UButton
           size="xs"
           color="primary"
-          variant="soft"
+          variant="solid"
           icon="i-lucide-zap"
           label="Simulate event"
           @click="emitRealtimeEvent"
         />
       </div>
 
-      <div class="divide-y divide-default rounded-lg border border-default bg-elevated/60">
+      <div class="space-y-1.5">
         <div
           v-for="ev in events"
           :key="ev.id"
-          class="flex items-center justify-between px-3.5 py-2.5 text-xs"
+          class="flex items-center justify-between rounded-[10px] bg-elevated px-3.5 py-2.5 text-xs"
         >
           <div class="flex items-center gap-2.5">
-            <UBadge :label="ev.action" color="primary" variant="subtle" size="xs" />
-            <span class="font-mono text-default">#{{ ev.id }}</span>
+            <span class="rounded-full bg-primary/15 px-2.5 py-0.5 font-mono text-[11px] text-primary">
+              {{ ev.action }}
+            </span>
+            <span class="font-mono text-highlighted">#{{ ev.id }}</span>
             <span class="text-muted">tenant: {{ ev.tenant }}</span>
           </div>
-          <span class="font-mono text-primary">{{ ev.latency }}</span>
+          <span class="font-mono text-muted">{{ ev.latency }}</span>
         </div>
       </div>
     </div>
 
     <pre
       v-else
-      class="overflow-x-auto bg-default/70 p-4 text-left font-mono text-xs leading-relaxed text-default"
+      class="overflow-x-auto bg-muted/60 p-4 text-left font-mono text-xs leading-relaxed text-default"
     ><code>{{ activeTab === "rest" ? restOutput : activeTab === "rbac" ? rbacOutput : mcpOutput }}</code></pre>
 
     <!-- Bottom Status Strip -->
-    <div
-      class="flex items-center justify-between border-t border-default bg-muted/40 px-4 py-2 text-xs text-muted"
-    >
+    <div class="flex items-center justify-between bg-accented/70 px-4 py-2.5 text-xs text-muted">
       <span>
         {{
           activeTab === "rest"
             ? "Auto-introspected from sqlite_master"
             : activeTab === "rbac"
-              ? "Visual Rule Builder · compiled before SQL"
+              ? "Visual rule builder · compiled before SQL"
               : activeTab === "realtime"
-                ? "Zero idle billing via WebSocket Hibernation"
-                : "8 RBAC-enforced JSON-RPC 2.0 tools"
+                ? "Server-side filtered tickets · zero idle billing via WebSocket Hibernation"
+                : "25 RBAC-enforced JSON-RPC 2.0 tools"
         }}
       </span>
-      <span class="font-mono text-toned">workers.dev</span>
+      <span class="font-mono text-dimmed">workers.dev</span>
     </div>
   </div>
 </template>

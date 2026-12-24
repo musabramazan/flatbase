@@ -79,6 +79,7 @@ useSeoMeta({
       :title="page.title"
       :description="page.description"
       :headline="page.category ?? 'Documentation'"
+      :ui="{ root: 'border-0 pb-6' }"
     >
       <template v-if="breadcrumb.length" #headline>
         <UBreadcrumb :items="breadcrumb" class="mb-2" />
@@ -88,16 +89,23 @@ useSeoMeta({
     <UPageBody>
       <ContentRenderer :value="page" />
 
-      <USeparator class="my-8" />
+      <div class="my-8 h-px bg-accented/70" />
 
       <UContentSurround :surround="surround" />
     </UPageBody>
 
     <template #right>
-      <UContentToc :links="page.body?.toc?.links ?? []" title="On this page" highlight>
+      <UContentToc
+        :links="page.body?.toc?.links ?? []"
+        title="On this page"
+        highlight
+        :ui="{ root: 'rounded-[16px] bg-muted px-4 py-4 border-0' }"
+      >
         <template #bottom>
-          <div class="mt-6 space-y-3 border-t border-default pt-6">
-            <p class="text-xs font-semibold uppercase tracking-wider text-muted">Resources</p>
+          <div class="mt-6 space-y-3 pt-4">
+            <p class="font-mono text-[11px] font-medium uppercase tracking-wider text-dimmed">
+              Resources
+            </p>
             <UPageLinks :links="communityLinks" />
           </div>
         </template>

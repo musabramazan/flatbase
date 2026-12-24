@@ -78,11 +78,18 @@ const searchTerm = ref("");
 
 <template>
   <UApp>
-    <UHeader to="/">
+    <UHeader
+      to="/"
+      :ui="{
+        root: 'border-0 bg-muted backdrop-blur-none',
+      }"
+    >
       <template #title>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2.5">
           <YunusLogo />
-          <UBadge label="v1.0" color="primary" variant="subtle" size="xs" />
+          <span class="rounded-full bg-accented px-2 py-0.5 font-mono text-[11px] font-medium text-muted">
+            v1.3.0
+          </span>
         </div>
       </template>
 
@@ -103,12 +110,12 @@ const searchTerm = ref("");
         <UButton
           label="Deploy"
           color="primary"
-          variant="soft"
+          variant="solid"
           size="sm"
           trailing-icon="i-lucide-arrow-up-right"
           to="https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/yunus"
           target="_blank"
-          class="hidden md:inline-flex"
+          class="hidden rounded-lg md:inline-flex"
         />
       </template>
 
@@ -123,9 +130,7 @@ const searchTerm = ref("");
       </NuxtLayout>
     </UMain>
 
-    <USeparator />
-
-    <UFooter>
+    <UFooter :ui="{ root: 'mt-16 bg-muted border-0' }">
       <template #top>
         <UContainer>
           <UFooterColumns :columns="footerColumns">

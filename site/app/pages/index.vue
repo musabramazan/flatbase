@@ -2,7 +2,7 @@
 useSeoMeta({
   title: "Cloudflare-Native Headless CMS, Data Studio & Multi-Tenant BaaS",
   description:
-    "Turn Cloudflare Workers, D1, R2, and Durable Objects into a headless CMS, Data Studio, multi-tenant BaaS, and MCP server in one click.",
+    "Yunus deploys as a single Cloudflare Worker on top of D1, R2, and Durable Objects. Keep plain SQLite tables and get a visual Studio, relational REST API, scoped RBAC, filtered realtime channels, and a 25-tool MCP server.",
 });
 
 const DEPLOY_URL =
@@ -22,46 +22,53 @@ async function copyDeployCmd() {
   }
 }
 
+const telemetryStats = [
+  { label: "External databases", value: "0" },
+  { label: "MCP JSON-RPC tools", value: "25" },
+  { label: "R2 multipart cap", value: "5 GB" },
+  { label: "Worker runtime", value: "EDGE" },
+];
+
 const featureCards = [
   {
-    title: "Zero-Lock-In D1 Introspection",
+    title: "Runtime D1 schema introspection",
     description:
-      "Reads SQLite sqlite_master & PRAGMA metadata at runtime. Keep standard SQL migrations with optional _cms_* presentation overlays.",
+      "Reads sqlite_master and batched PRAGMA metadata at runtime. Keep plain SQL migrations alongside optional _cms_* presentation overlays, live DDL editing, and a visual ERD.",
     icon: "i-lucide-database",
     to: "/docs/data-and-studio/schema-and-ddl",
   },
   {
-    title: "Relational REST & Aggregations",
+    title: "Relational REST, batching & OCC",
     description:
-      "Nested M2O/O2M/M2M hydration (?fields=*,author_id.name), deep filter AST, sorting, pagination, and SQL groupBy aggregations.",
+      "Nested M2O, O2M, and M2M hydration (?fields=*,author_id.name), deep filter AST, SQL groupBy aggregations, /api/batch writes and queries, ETag optimistic locking, OpenAPI 3.1, and a zero-dependency TypeScript SDK.",
     icon: "i-lucide-braces",
     to: "/docs/data-and-studio/rest-api",
   },
   {
-    title: "Visual RBAC & Scoped Keys",
+    title: "Visual RBAC & opt-in multi-tenancy",
     description:
-      "Compose roles, policies, field allowlists, and row-level rules visually or in JSON. Issue scoped API keys and single-use invites.",
+      "Define roles, policies, field allowlists, and row-level predicates visually or in JSON. Issue scoped or publishable API keys, manage sessions and password resets, and enable $CURRENT_TENANT isolation only when you add rows to _cms_tenants.",
     icon: "i-lucide-shield-check",
     to: "/docs/auth-and-security/rbac-and-rules",
   },
   {
-    title: "Opt-In Multi-Tenancy",
+    title: "Filtered Durable Objects realtime",
     description:
-      "Single-tenant out of the box when _cms_tenants is empty. Add tenants for automatic $CURRENT_TENANT isolation and instant 403 suspension.",
-    icon: "i-lucide-building-2",
-    to: "/docs/auth-and-security/multi-tenancy",
-  },
-  {
-    title: "Durable Objects Realtime",
-    description:
-      "Per-collection and per-tenant WebSocket Hibernation hubs with short-lived tickets, live Studio updates, and SDK client.subscribe().",
+      "Per-collection and per-tenant WebSocket Hibernation hubs with 30-second signed tickets, server-side field filtering (up to 5 RBAC-checked keys), live Studio sync, and client.subscribe() in the SDK.",
     icon: "i-lucide-radio",
     to: "/docs/platform/realtime",
   },
   {
-    title: "Native MCP & Private R2 Media",
+    title: "R2 media & streaming archives",
     description:
-      "Built-in Streamable HTTP /api/mcp server with 8 RBAC-enforced tools, plus R2 signed expiring URLs and streamed >25 MB uploads.",
+      "Public and private R2 storage with tamper-proof signed URLs, 5 GB multipart uploads, HTTP Byte-Range (206) streaming, and zero-buffer PKZIP downloads via /api/files/archive.",
+    icon: "i-lucide-hard-drive",
+    to: "/docs/platform/files-and-r2",
+  },
+  {
+    title: "25-tool MCP server (/api/mcp)",
+    description:
+      "Streamable HTTP JSON-RPC 2.0 endpoint exposing 25 RBAC-enforced tools for schema scaffolding, queries, aggregations, SDK generation, batch permissions, and guarded instance migrations.",
     icon: "i-lucide-sparkles",
     to: "/docs/ai-and-mcp/mcp-server",
   },
@@ -69,21 +76,21 @@ const featureCards = [
 
 const securityFeatures = [
   {
-    title: "Visual Custom Rule Builder",
+    title: "Visual rule builder & SQL compilation",
     description:
-      "Build row-level predicates with one-click templates (Published only, Own records, Same tenant) and plain-English summaries.",
+      "Author row-level predicates from preset templates (Published only, Own records, Same tenant) with plain-English summaries compiled into parameterized SQLite queries before execution.",
     icon: "i-lucide-sliders-horizontal",
   },
   {
-    title: "Anti-Spoofing Write Guards",
+    title: "Anti-spoofing tenant write guards",
     description:
-      "Tenant-scoped writes enforce $CURRENT_TENANT automatically before SQL execution so cross-tenant leaks are impossible.",
+      "Tenant-scoped mutations enforce $CURRENT_TENANT and validate X-Yunus-Tenant before SQL runs. Suspended tenants are rejected immediately with 403 TENANT_SUSPENDED.",
     icon: "i-lucide-lock",
   },
   {
-    title: "Built-In Auth Rate Limiting",
+    title: "Session lifecycle, resets & rate limits",
     description:
-      "Sliding-window rate limiting on login and invite endpoints, plus automatic 256-bit JWT secret bootstrapping in D1.",
+      "Sliding-window rate limiting on login, invite, and password reset routes, HttpOnly refresh rotation with BFF grace window, active session revocation, and auto-bootstrapped 256-bit JWT secrets.",
     icon: "i-lucide-gauge",
   },
 ];
@@ -91,15 +98,9 @@ const securityFeatures = [
 
 <template>
   <div class="relative">
-    <!-- Subtle Nuxt-style top hero spotlight -->
-    <div
-      aria-hidden="true"
-      class="pointer-events-none absolute inset-x-0 top-0 h-[520px] bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.14),transparent_65%)]"
-    />
-
     <UPageHero
-      title="Cloudflare D1, live as a data studio"
-      description="Yunus turns Cloudflare Workers, D1, R2, and Durable Objects into a headless CMS, multi-tenant BaaS, and MCP server — deployed in one click with zero external database."
+      title="A headless CMS and data studio directly on Cloudflare D1."
+      description="Yunus deploys as a single Cloudflare Worker on top of D1, R2, and Durable Objects. Keep plain SQLite tables and get a visual Studio, relational REST API, scoped RBAC, filtered realtime channels, and a 25-tool MCP server."
       :links="[
         {
           label: 'Deploy to Cloudflare',
@@ -110,24 +111,22 @@ const securityFeatures = [
           color: 'primary',
         },
         {
-          label: 'Read the Docs',
+          label: 'Read documentation',
           to: '/docs',
           trailingIcon: 'i-lucide-arrow-right',
           size: 'lg',
           color: 'neutral',
-          variant: 'subtle',
+          variant: 'soft',
         },
       ]"
     >
       <template #headline>
-        <UBadge
-          label="v1.0 · 100% Cloudflare Native"
-          color="primary"
-          variant="subtle"
-          size="md"
-          icon="i-lucide-cloud"
-          class="rounded-full"
-        />
+        <div
+          class="inline-flex items-center gap-2 rounded-full bg-elevated px-3.5 py-1.5 font-mono text-xs text-muted"
+        >
+          <span class="size-1.5 rounded-full bg-primary" />
+          <span>v1.3.0 · Cloudflare Workers · D1 · R2 · Durable Objects</span>
+        </div>
       </template>
 
       <template #footer>
@@ -135,7 +134,8 @@ const securityFeatures = [
           <!-- Copyable CLI Pill -->
           <button
             type="button"
-            class="inline-flex items-center gap-3 rounded-lg border border-default bg-elevated/80 px-4 py-2 font-mono text-xs text-muted hover:border-accented hover:text-highlighted transition-colors cursor-pointer"
+            aria-label="Copy setup command"
+            class="inline-flex items-center gap-3 rounded-[10px] bg-elevated px-4 py-2.5 font-mono text-xs text-muted transition-colors duration-100 hover:bg-accented hover:text-highlighted cursor-pointer"
             @click="copyDeployCmd"
           >
             <span class="text-primary">$</span>
@@ -147,6 +147,22 @@ const securityFeatures = [
             />
           </button>
 
+          <!-- Dot-Matrix Telemetry Strip -->
+          <div class="grid w-full max-w-4xl grid-cols-2 gap-3 sm:grid-cols-4">
+            <div
+              v-for="stat in telemetryStats"
+              :key="stat.label"
+              class="rounded-[12px] bg-elevated p-4 text-left"
+            >
+              <p class="font-mono text-[11px] uppercase tracking-wider text-dimmed">
+                {{ stat.label }}
+              </p>
+              <p class="font-display mt-2 text-[28px] font-bold leading-none text-highlighted">
+                {{ stat.value }}
+              </p>
+            </div>
+          </div>
+
           <!-- Interactive Studio / API / RBAC / Realtime / MCP Showcase -->
           <div class="w-full max-w-4xl">
             <HeroStudioPreview />
@@ -155,83 +171,107 @@ const securityFeatures = [
       </template>
     </UPageHero>
 
-    <!-- Core Capabilities Bento Grid -->
+    <!-- Core Capabilities Grid -->
     <UPageSection
       id="features"
-      headline="Built for Cloudflare"
-      title="Everything you need on the edge"
-      description="No Postgres cluster to manage, no Docker containers to warm up, and no ORM lock-in. Every feature runs directly on Cloudflare primitives."
+      headline="CLOUDFLARE PRIMITIVES"
+      title="Built directly on Workers, D1, R2, and Durable Objects"
+      description="No external Postgres cluster, no sidecar containers, and no ORM layer to maintain. Everything runs inside a single Worker deployment."
     >
-      <UPageGrid>
-        <UPageCard
+      <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <NuxtLink
           v-for="card in featureCards"
           :key="card.title"
-          :title="card.title"
-          :description="card.description"
-          :icon="card.icon"
           :to="card.to"
-          spotlight
-        />
-      </UPageGrid>
+          class="group flex flex-col rounded-[16px] bg-elevated p-6 transition-colors duration-100 hover:bg-accented"
+        >
+          <div
+            class="flex size-10 items-center justify-center rounded-[10px] bg-muted text-primary"
+          >
+            <UIcon :name="card.icon" class="size-5" />
+          </div>
+          <h3 class="mt-4 text-[15px] font-semibold tracking-tight text-highlighted">
+            {{ card.title }}
+          </h3>
+          <p class="mt-2 text-sm leading-relaxed text-muted">
+            {{ card.description }}
+          </p>
+          <span
+            class="mt-auto inline-flex items-center gap-1 pt-4 font-mono text-xs text-dimmed transition-colors group-hover:text-highlighted"
+          >
+            <span>Read docs</span>
+            <UIcon name="i-lucide-arrow-right" class="size-3.5" />
+          </span>
+        </NuxtLink>
+      </div>
     </UPageSection>
 
     <!-- Interactive SQL -> Edge API Workbench -->
     <UPageSection
-      headline="Zero Lock-In"
-      title="Edit a SQLite table. Get an Edge API instantly."
-      description="Yunus introspects your D1 tables, foreign keys, and defaults at runtime — exposing a relational REST API, OpenAPI 3.1 spec, and zero-dependency Typed SDK immediately."
+      headline="ZERO LOCK-IN"
+      title="Alter a SQLite table. Query the edge API."
+      description="Yunus introspects D1 tables, foreign keys, and defaults at runtime — exposing relational REST, /api/batch, OpenAPI 3.1, and a zero-dependency typed SDK with no build step."
     >
       <SqlToApiDemo />
     </UPageSection>
 
     <!-- Security & Multi-Tenancy Alternating Section -->
     <UPageSection
-      headline="Access & Isolation"
-      title="Single-tenant simplicity. Multi-tenant scale."
-      description="Start as a clean headless CMS with zero tenant overhead. When your app grows into a multi-tenant SaaS, add tenants in _cms_tenants and let Yunus enforce isolation automatically."
+      headline="ACCESS & ISOLATION"
+      title="Single-tenant by default. Multi-tenant when you add rows."
+      description="When _cms_tenants is empty, Yunus runs with zero tenant overhead. Add tenant records to enforce $CURRENT_TENANT scoping, X-Yunus-Tenant resolution, usage metrics, and instant 403 suspension at the edge."
       orientation="horizontal"
       :features="securityFeatures"
     >
-      <div class="rounded-xl border border-default bg-elevated/70 overflow-hidden shadow-lg">
-        <div
-          class="flex items-center justify-between border-b border-default bg-muted/50 px-4 py-3 text-xs"
-        >
-          <span class="font-medium text-highlighted">Access Control · Tenants &amp; Rules</span>
-          <UBadge label="Enforced in Worker" color="primary" variant="subtle" size="xs" />
+      <div class="overflow-hidden rounded-[16px] bg-elevated">
+        <div class="flex items-center justify-between bg-accented px-4 py-3 text-xs">
+          <span class="font-medium text-highlighted">Access control · Tenants and rules</span>
+          <span
+            class="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 font-mono text-[11px] text-highlighted"
+          >
+            <span class="size-1.5 rounded-full bg-primary" />
+            <span>ENFORCED IN WORKER</span>
+          </span>
         </div>
 
-        <div class="p-4 space-y-4">
-          <div class="rounded-lg border border-default bg-default/70 p-3.5 text-xs space-y-1.5">
-            <div class="font-medium text-highlighted">Plain-English Rule Summary</div>
-            <p class="text-muted leading-relaxed">
-              Allow <span class="text-primary font-medium">read</span> on
-              <span class="font-mono text-default">posts</span> where
-              <span class="font-mono text-default">status = published</span> and
-              <span class="font-mono text-default">tenant_id = $CURRENT_TENANT</span>.
+        <div class="space-y-4 p-4">
+          <div class="space-y-1.5 rounded-[12px] bg-muted p-4 text-xs">
+            <div class="font-medium text-highlighted">Plain-English rule summary</div>
+            <p class="leading-relaxed text-muted">
+              Allow <span class="font-medium text-primary">read</span> on
+              <span class="font-mono text-highlighted">posts</span> where
+              <span class="font-mono text-highlighted">status = published</span> and
+              <span class="font-mono text-highlighted">tenant_id = $CURRENT_TENANT</span>.
             </p>
           </div>
 
-          <div class="divide-y divide-default rounded-lg border border-default bg-default/50 text-xs">
-            <div class="flex items-center justify-between px-3.5 py-2.5">
+          <div class="space-y-1.5 text-xs">
+            <div class="flex items-center justify-between rounded-[10px] bg-muted px-3.5 py-2.5">
               <div class="flex items-center gap-2">
-                <UIcon name="i-lucide-building-2" class="size-3.5 text-muted" />
-                <span class="font-mono text-default">acme-studio</span>
+                <UIcon name="i-lucide-building-2" class="size-3.5 text-dimmed" />
+                <span class="font-mono text-highlighted">acme-studio</span>
               </div>
-              <UBadge label="Active · Isolated" color="primary" variant="subtle" size="xs" />
+              <span class="rounded-full bg-elevated px-2.5 py-0.5 font-mono text-[11px] text-muted">
+                Active · Isolated
+              </span>
             </div>
-            <div class="flex items-center justify-between px-3.5 py-2.5">
+            <div class="flex items-center justify-between rounded-[10px] bg-muted px-3.5 py-2.5">
               <div class="flex items-center gap-2">
-                <UIcon name="i-lucide-building-2" class="size-3.5 text-muted" />
-                <span class="font-mono text-default">northwind-labs</span>
+                <UIcon name="i-lucide-building-2" class="size-3.5 text-dimmed" />
+                <span class="font-mono text-highlighted">northwind-labs</span>
               </div>
-              <UBadge label="Active · Isolated" color="primary" variant="subtle" size="xs" />
+              <span class="rounded-full bg-elevated px-2.5 py-0.5 font-mono text-[11px] text-muted">
+                Active · Isolated
+              </span>
             </div>
-            <div class="flex items-center justify-between px-3.5 py-2.5">
+            <div class="flex items-center justify-between rounded-[10px] bg-muted px-3.5 py-2.5">
               <div class="flex items-center gap-2">
-                <UIcon name="i-lucide-ban" class="size-3.5 text-error" />
-                <span class="font-mono text-default">legacy-trial</span>
+                <UIcon name="i-lucide-ban" class="size-3.5 text-primary" />
+                <span class="font-mono text-highlighted">legacy-trial</span>
               </div>
-              <UBadge label="Suspended · 403" color="error" variant="subtle" size="xs" />
+              <span class="rounded-full bg-primary/15 px-2.5 py-0.5 font-mono text-[11px] text-primary">
+                Suspended · 403
+              </span>
             </div>
           </div>
         </div>
@@ -240,35 +280,44 @@ const securityFeatures = [
 
     <!-- Closing CTA -->
     <UPageSection>
-      <UPageCTA
-        title="Ready to own your data layer on Cloudflare?"
-        description="Deploy Yunus to your Cloudflare account in one click with auto-provisioned D1, R2, and Durable Objects — or explore the full documentation."
-        variant="subtle"
-        :links="[
-          {
-            label: 'Deploy to Cloudflare',
-            to: DEPLOY_URL,
-            target: '_blank',
-            icon: 'i-lucide-rocket',
-            color: 'primary',
-          },
-          {
-            label: 'Explore Docs',
-            to: '/docs',
-            trailingIcon: 'i-lucide-arrow-right',
-            color: 'neutral',
-            variant: 'outline',
-          },
-          {
-            label: 'Star on GitHub',
-            to: REPO_URL,
-            target: '_blank',
-            icon: 'i-simple-icons-github',
-            color: 'neutral',
-            variant: 'ghost',
-          },
-        ]"
-      />
+      <div
+        class="rounded-[16px] bg-elevated px-6 py-12 text-center sm:px-12 sm:py-16"
+      >
+        <h2 class="text-2xl font-semibold tracking-tight text-highlighted sm:text-3xl">
+          Deploy on your own Cloudflare account
+        </h2>
+        <p class="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-muted sm:text-base">
+          Provision D1, R2, and Durable Objects in one click, run migrations automatically, and
+          manage your data layer without leaving Cloudflare.
+        </p>
+        <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <UButton
+            label="Deploy to Cloudflare"
+            :to="DEPLOY_URL"
+            target="_blank"
+            icon="i-lucide-rocket"
+            size="lg"
+            color="primary"
+          />
+          <UButton
+            label="Read documentation"
+            to="/docs"
+            trailing-icon="i-lucide-arrow-right"
+            size="lg"
+            color="neutral"
+            variant="soft"
+          />
+          <UButton
+            label="View on GitHub"
+            :to="REPO_URL"
+            target="_blank"
+            icon="i-simple-icons-github"
+            size="lg"
+            color="neutral"
+            variant="ghost"
+          />
+        </div>
+      </div>
     </UPageSection>
   </div>
 </template>
