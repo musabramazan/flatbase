@@ -244,14 +244,14 @@ describe("Batch 1 — Byte-Range Streaming, Signed Disposition, X-Yunus-Tenant, 
     });
     expect(qbRes.status).toBe(200);
 
-    // Generated SDK exports YunusError, auth, tenants, files.presign/complete/delete, X-Yunus-Tenant, and native boolean
+    // Generated SDK exports FlatbaseError, auth, tenants, files.presign/complete/delete, X-Yunus-Tenant, and native boolean
     const sdkRes = await api("/api/schema/sdk.ts", {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     expect(sdkRes.status).toBe(200);
     const sdkText = await sdkRes.text();
-    expect(sdkText).toContain("export class YunusError");
-    expect(sdkText).toContain("X-Yunus-Tenant");
+    expect(sdkText).toContain("export class FlatbaseError");
+    expect(sdkText).toContain("X-Flatbase-Tenant");
     expect(sdkText).toContain("is_approved: boolean;");
     expect(sdkText).toContain("presign(");
     expect(sdkText).toContain("complete(");

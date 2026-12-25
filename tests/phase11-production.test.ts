@@ -103,7 +103,7 @@ describe("Phase 11: Day-2 Production Hardening (Rate Limiting & Realtime SDK)", 
     });
     expect(sdkRes.status).toBe(200);
     const sdkText = await sdkRes.text();
-    expect(sdkText).toContain("subscribe<K extends keyof YunusSchema & string>");
+    expect(sdkText).toContain("subscribe<K extends keyof FlatbaseSchema & string>");
     expect(sdkText).toContain("/api/realtime/ticket");
     expect(sdkText).toContain("sign(fileId: string");
   });

@@ -71,7 +71,7 @@ const parsed = computed(() => {
   const filterLine = hasTenant
     ? `\n  filter: { status: { _eq: "published" } }, // $CURRENT_TENANT injected server-side`
     : `\n  limit: 25,`;
-  const sdk = `// Auto-generated typed SDK + /api/items/${table} & /api/batch\nconst { data, meta } = await yunus.items("${table}").list({\n  fields: [${fields.map((f) => `"${f}"`).join(", ")}],${filterLine}\n});`;
+  const sdk = `// Auto-generated typed SDK + /api/items/${table} & /api/batch\nconst { data, meta } = await flatbase.items("${table}").list({\n  fields: [${fields.map((f) => `"${f}"`).join(", ")}],${filterLine}\n});`;
 
   return { table, columns, hasTenant, sdk };
 });

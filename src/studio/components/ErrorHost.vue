@@ -81,7 +81,7 @@ async function recoverHome() {
       <div class="flex items-center justify-between border-b border-rule bg-subtle px-5 py-3.5">
         <div class="flex items-center gap-2.5">
           <YunusMark :size="22" />
-          <span class="text-xs font-medium text-ink">Yunus Studio</span>
+          <span class="text-xs font-medium text-ink">Flatbase Studio</span>
         </div>
         <span
           v-if="errorStore.state.fatal.code"

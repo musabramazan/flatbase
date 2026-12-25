@@ -1641,7 +1641,10 @@ async function handleAssetDelivery(c: AppContext, isHead: boolean) {
     }
 
     // Attempt Cloudflare Image Resizing on Cloudflare edge (avoid self-fetch loops in local dev)
-    const isCloudflareEdge = Boolean(c.req.header("CF-Ray")) && c.req.header("X-Yunus-Raw-Asset") !== "1";
+    const isCloudflareEdge =
+      Boolean(c.req.header("CF-Ray")) &&
+      c.req.header("X-Flatbase-Raw-Asset") !== "1" &&
+      c.req.header("X-Yunus-Raw-Asset") !== "1";
     if (isCloudflareEdge) {
       try {
         const rawUrl = new URL(c.req.url);
@@ -1659,7 +1662,7 @@ async function handleAssetDelivery(c: AppContext, isHead: boolean) {
 
         const transformed = await fetch(rawUrl.toString(), {
           headers: {
-            "X-Yunus-Raw-Asset": "1",
+            "X-Flatbase-Raw-Asset": "1",
             ...(c.req.header("Authorization") ? { Authorization: c.req.header("Authorization")! } : {}),
             ...(c.req.header("Accept") ? { Accept: c.req.header("Accept")! } : {}),
           },
@@ -1672,7 +1675,7 @@ async function handleAssetDelivery(c: AppContext, isHead: boolean) {
           outHeaders.set("X-Content-Type-Options", "nosniff");
           outHeaders.set("Content-Security-Policy", "sandbox; default-src 'none'");
           outHeaders.set("Content-Disposition", `${disposition}; filename="${safeDownloadName}"`);
-          outHeaders.set("X-Yunus-Image-Transform", "applied");
+          outHeaders.set("X-Flatbase-Image-Transform", "applied");
           return new Response(transformed.body, { status: 200, headers: outHeaders });
         }
         transformStatus = "fallback";
@@ -1695,7 +1698,7 @@ async function handleAssetDelivery(c: AppContext, isHead: boolean) {
     "Content-Disposition": `${disposition}; filename="${safeDownloadName}"`,
   };
   if (transformStatus) {
-    responseHeaders["X-Yunus-Image-Transform"] = transformStatus;
+    responseHeaders["X-Flatbase-Image-Transform"] = transformStatus;
   }
 
   return new Response(obj.body, {

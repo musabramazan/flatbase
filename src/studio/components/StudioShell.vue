@@ -47,7 +47,7 @@ const schemaStore = useSchemaStore();
 const folderStore = useFolderStore();
 const themeStore = useThemeStore();
 
-const SIDEBAR_COLLAPSE_KEY = "yunus:sidebar-collapsed";
+const SIDEBAR_COLLAPSE_KEY = "flatbase:sidebar-collapsed";
 const mobileOpen = ref(false);
 const sidebarCollapsed = ref(false);
 const commandOpen = ref(false);
@@ -1036,7 +1036,7 @@ onUnmounted(() => document.removeEventListener("click", onDocumentClick));
         >
           <span v-if="!sidebarCollapsed" class="flex items-center gap-1.5 truncate font-mono text-[11px] text-faint">
             <span class="h-1.5 w-1.5 rounded-full bg-positive" />
-            <span>yunus-db</span>
+            <span>flatbase-db</span>
           </span>
           <button
             type="button"

@@ -59,7 +59,7 @@ async function fetchLatestWithEtag(populateForm = false) {
   const pk = props.item[props.collection.primaryKey];
   if (pk === undefined || pk === null) return;
   try {
-    const token = localStorage.getItem("yunus_access_token");
+    const token = localStorage.getItem("flatbase_access_token");
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(

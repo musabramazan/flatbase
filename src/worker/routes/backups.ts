@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { PortableSchemaSnapshot } from "@shared/types";
-import { YUNUS_VERSION } from "@shared/version";
+import { FLATBASE_VERSION } from "@shared/version";
 import { logActivity } from "../lib/activity";
 import { applySchemaDiff, buildSchemaSnapshot, diffSchemaSnapshot } from "../lib/codegen";
 import { HttpError, mapSqliteError } from "../lib/db";
@@ -69,8 +69,8 @@ export async function createD1BackupSnapshot(
 
   const payload = JSON.stringify(
     {
-      format: "yunus-backup-v1",
-      version: YUNUS_VERSION,
+      format: "flatbase-backup-v1",
+      version: FLATBASE_VERSION,
       created_at: createdAt,
       created_by: actor?.email ?? "scheduled",
       schema: portableSchema,
@@ -84,7 +84,7 @@ export async function createD1BackupSnapshot(
   await env.STORAGE.put(storageKey, bytes, {
     httpMetadata: { contentType: "application/json; charset=utf-8" },
     customMetadata: {
-      version: YUNUS_VERSION,
+      version: FLATBASE_VERSION,
       collections: String(userCollections.length),
       rows: String(totalRows),
     },
@@ -94,7 +94,7 @@ export async function createD1BackupSnapshot(
     key: filename,
     size: bytes.byteLength,
     uploaded: createdAt,
-    version: YUNUS_VERSION,
+    version: FLATBASE_VERSION,
     collections: userCollections.length,
     rows: totalRows,
   };
@@ -205,7 +205,11 @@ backupRoutes.post("/:key/restore", async (c) => {
   } catch {
     throw new HttpError(400, "INVALID_PAYLOAD", "Backup file is not valid JSON.");
   }
-  if (parsed.format !== "yunus-backup-v1" || !parsed.schema || !parsed.data) {
+  if (
+    (parsed.format !== "flatbase-backup-v1" && parsed.format !== "yunus-backup-v1") ||
+    !parsed.schema ||
+    !parsed.data
+  ) {
     throw new HttpError(400, "INVALID_PAYLOAD", "Unrecognized backup snapshot format.");
   }
 

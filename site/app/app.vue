@@ -105,7 +105,7 @@ const searchTerm = ref("");
           variant="ghost"
           to="https://github.com/musabramazan/yunus"
           target="_blank"
-          aria-label="Yunus on GitHub"
+          aria-label="Flatbase on GitHub"
         />
         <UButton
           label="Deploy"

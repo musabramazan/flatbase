@@ -195,7 +195,7 @@ describe("Phase 3: Live DDL, Codegen, Snapshot Diff & SQL Console", () => {
     const tsCode = await tsRes.text();
     expect(tsCode).toContain("export interface PostsRow");
     expect(tsCode).toContain("'draft' | 'published' | 'archived'");
-    expect(tsCode).toContain("export interface YunusSchema");
+    expect(tsCode).toContain("export interface FlatbaseSchema");
 
     expect(sqlRes.status).toBe(200);
     const sqlText = await sqlRes.text();

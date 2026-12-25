@@ -10,7 +10,7 @@ let testEnv: Env;
 
 function extractRefreshCookie(setCookieHeader: string | null): string | null {
   if (!setCookieHeader) return null;
-  const match = setCookieHeader.match(/yunus_refresh=([^;]+)/);
+  const match = setCookieHeader.match(/flatbase_refresh=([^;]+)/);
   return match ? match[1]! : null;
 }
 
@@ -134,7 +134,7 @@ describe("Yunus API integration", () => {
     const refreshRes = await api("/api/auth/refresh", {
       method: "POST",
       headers: {
-        Cookie: `yunus_refresh=${refreshToken}`,
+        Cookie: `flatbase_refresh=${refreshToken}`,
       },
     });
     expect(refreshRes.status).toBe(200);
@@ -146,7 +146,7 @@ describe("Yunus API integration", () => {
     const replayRes = await api("/api/auth/refresh", {
       method: "POST",
       headers: {
-        Cookie: `yunus_refresh=${refreshToken}`,
+        Cookie: `flatbase_refresh=${refreshToken}`,
       },
     });
     expect(replayRes.status).toBe(401);

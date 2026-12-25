@@ -135,7 +135,7 @@ export interface AuthUser {
   tenant_id?: string | null;
   tenant_slug?: string | null;
   tenant_status?: "active" | "suspended" | null;
-  /** True when an admin/server key scoped itself via X-Yunus-Tenant header. */
+  /** True when an admin/server key scoped itself via X-Flatbase-Tenant (or legacy X-Yunus-Tenant) header. */
   scoped_tenant?: boolean;
 }
 

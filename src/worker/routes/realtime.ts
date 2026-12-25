@@ -186,9 +186,10 @@ realtimeRoutes.get("/:collection", async (c) => {
   const stub = hub.getByName(realtimeRoomName(collection.collection, roomScope));
 
   const headers = new Headers(c.req.raw.headers);
+  headers.delete("X-Flatbase-Realtime-Filter");
   headers.delete("X-Yunus-Realtime-Filter");
   if (ticketFilter && Object.keys(ticketFilter).length > 0) {
-    headers.set("X-Yunus-Realtime-Filter", JSON.stringify(ticketFilter));
+    headers.set("X-Flatbase-Realtime-Filter", JSON.stringify(ticketFilter));
   }
   return stub.fetch(new Request(c.req.raw, { headers }));
 });

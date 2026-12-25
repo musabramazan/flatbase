@@ -23,7 +23,7 @@ onMounted(async () => {
   try {
     await auth.checkStatus();
   } catch (err) {
-    error.value = err instanceof Error ? err.message : "Failed to reach Yunus API.";
+    error.value = err instanceof Error ? err.message : "Failed to reach Flatbase API.";
   } finally {
     checking.value = false;
   }
@@ -72,7 +72,7 @@ async function handleSubmit() {
               <h1 class="text-base font-semibold tracking-tight text-ink">
                 {{ auth.state.projectName }}
               </h1>
-              <p class="font-mono text-[11px] text-faint">yunus-db</p>
+              <p class="font-mono text-[11px] text-faint">flatbase-db</p>
             </div>
           </div>
 
@@ -112,7 +112,7 @@ async function handleSubmit() {
         <form v-else class="space-y-4" @submit.prevent="handleSubmit">
           <div>
             <h2 class="text-[20px] font-semibold tracking-tight text-ink">
-              {{ auth.state.initialized === false ? "Initialize workspace" : "Sign in to Yunus" }}
+              {{ auth.state.initialized === false ? "Initialize workspace" : "Sign in to Flatbase" }}
             </h2>
             <p class="mt-1 text-[13px] text-muted">
               {{

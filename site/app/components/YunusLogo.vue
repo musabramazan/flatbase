@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useId } from "vue";
 
-const clipId = `yunus-site-logo-${useId()}`;
+const clipId = `flatbase-site-logo-${useId()}`;
 </script>
 
 <template>
@@ -17,6 +17,6 @@ const clipId = `yunus-site-logo-${useId()}`;
         <path d="M100 100 H0 V87 C28 87 43 75 55 55 C67 35 76 25 100 25 Z" fill="currentColor" />
       </g>
     </svg>
-    <span class="text-base">Yunus</span>
+    <span class="text-base">Flatbase</span>
   </span>
 </template>

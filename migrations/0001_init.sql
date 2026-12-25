@@ -3,14 +3,14 @@
 
 CREATE TABLE IF NOT EXISTS _cms_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  project_name TEXT NOT NULL DEFAULT 'Yunus',
+  project_name TEXT NOT NULL DEFAULT 'Flatbase',
   default_theme TEXT NOT NULL DEFAULT 'paper',
   schema_version INTEGER NOT NULL DEFAULT 1,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 INSERT OR IGNORE INTO _cms_settings (id, project_name, default_theme, schema_version)
-VALUES (1, 'Yunus', 'paper', 1);
+VALUES (1, 'Flatbase', 'paper', 1);
 
 CREATE TABLE IF NOT EXISTS _cms_secrets (
   key TEXT PRIMARY KEY,

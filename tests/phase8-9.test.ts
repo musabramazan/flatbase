@@ -171,7 +171,7 @@ describe("Phase 8 (Flows) & Phase 9 (Native /api/mcp Server)", () => {
     const initBody = (await initRes.json()) as {
       result: { serverInfo: { name: string }; protocolVersion: string };
     };
-    expect(initBody.result.serverInfo.name).toBe("yunus-cms");
+    expect(initBody.result.serverInfo.name).toBe("flatbase");
 
     // tools/list with read-only key hides write tools
     const roListRes = await api("/api/mcp", {
@@ -295,7 +295,7 @@ describe("Phase 8 (Flows) & Phase 9 (Native /api/mcp Server)", () => {
     const sdkReadBody = (await sdkReadRes.json()) as {
       result: { structuredContent: { sdk: string } };
     };
-    expect(sdkReadBody.result.structuredContent.sdk).toContain("createYunusClient");
+    expect(sdkReadBody.result.structuredContent.sdk).toContain("createFlatbaseClient");
 
     // 2. Read-only key is blocked from admin builder tools
     const roCreateCol = await callMcp(readOnlyKey, "create_collection", {

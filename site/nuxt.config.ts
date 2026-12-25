@@ -14,7 +14,7 @@ export default defineNuxtConfig({
 
   app: {
     head: {
-      titleTemplate: "%s · Yunus",
+      titleTemplate: "%s · Flatbase",
       meta: [
         {
           name: "description",

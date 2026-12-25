@@ -257,7 +257,7 @@ describe("API Sandbox query builder & snippet generator", () => {
     });
     expect(publicSnippets.curl).toContain("curl 'http://localhost:5173/api/items/posts?limit=10'");
     expect(publicSnippets.curl).not.toContain("Authorization");
-    expect(publicSnippets.typescript).toContain('import type { PostsRow } from "./yunus-types";');
+    expect(publicSnippets.typescript).toContain('import type { PostsRow } from "./flatbase-types";');
     expect(publicSnippets.typescript).not.toContain("Authorization");
     expect(publicSnippets.javascript).toContain('fetch("http://localhost:5173/api/items/posts?limit=10")');
 
@@ -269,9 +269,9 @@ describe("API Sandbox query builder & snippet generator", () => {
       bodyText: '{"title":"Hello"}',
       collection: "posts",
     });
-    expect(sessionSnippets.curl).toContain("Authorization: Bearer <YOUR_YUNUS_TOKEN>");
+    expect(sessionSnippets.curl).toContain("Authorization: Bearer <YOUR_FLATBASE_TOKEN>");
     expect(sessionSnippets.curl).toContain("-X POST");
-    expect(sessionSnippets.typescript).toContain('Authorization: "Bearer <YOUR_YUNUS_TOKEN>"');
+    expect(sessionSnippets.typescript).toContain('Authorization: "Bearer <YOUR_FLATBASE_TOKEN>"');
     expect(sessionSnippets.typescript).toContain('method: "POST"');
 
     const customSnippets = generateSnippets({

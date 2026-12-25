@@ -92,8 +92,8 @@ export const THEME_PREFERENCES: Array<{
   ...STUDIO_THEMES.map((t) => ({ id: t.id, label: t.label, description: t.description })),
 ];
 
-const USER_THEME_KEY = "yunus:theme";
-const WORKSPACE_THEME_KEY = "yunus:workspace-theme";
+const USER_THEME_KEY = "flatbase:theme";
+const WORKSPACE_THEME_KEY = "flatbase:workspace-theme";
 const VALID_PREFS = new Set<StudioThemePreference>([
   "system",
   "paper",

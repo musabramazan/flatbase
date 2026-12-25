@@ -39,7 +39,9 @@ export class RealtimeHub extends DurableObject<Env> {
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
 
     this.ctx.acceptWebSocket(server);
-    const rawFilter = request.headers.get("X-Yunus-Realtime-Filter");
+    const rawFilter =
+      request.headers.get("X-Flatbase-Realtime-Filter") ??
+      request.headers.get("X-Yunus-Realtime-Filter");
     if (rawFilter) {
       try {
         const parsed = JSON.parse(rawFilter) as RealtimeFilterMap;

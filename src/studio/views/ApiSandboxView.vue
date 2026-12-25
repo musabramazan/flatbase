@@ -714,7 +714,7 @@ onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
       :initial-ratio="50"
       :min-ratio="30"
       :max-ratio="70"
-      storage-key="yunus:sandbox-split"
+      storage-key="flatbase:sandbox-split"
     >
       <template #first>
       <!-- Left: Request / Query Builder -->

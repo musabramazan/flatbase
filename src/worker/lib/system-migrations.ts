@@ -1,4 +1,4 @@
-import { YUNUS_VERSION } from "@shared/version";
+import { FLATBASE_VERSION } from "@shared/version";
 import { clearSchemaCache } from "./schema";
 import { clearMultitenancyCache } from "./tenants";
 
@@ -300,7 +300,7 @@ export async function getSystemMigrationStatus(db: D1Database): Promise<SystemMi
   }
 
   return {
-    version: YUNUS_VERSION,
+    version: FLATBASE_VERSION,
     applied,
     pending,
     upToDate: pending.length === 0,

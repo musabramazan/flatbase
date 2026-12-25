@@ -115,7 +115,7 @@ describe("Phase 11 — Day-2 Production Readiness (Backups, Sessions, Webhook Re
     });
     expect(dlRes.status).toBe(200);
     const snapshot = (await dlRes.json()) as { format: string; data: { notes: Array<{ body: string }> } };
-    expect(snapshot.format).toBe("yunus-backup-v1");
+    expect(snapshot.format).toBe("flatbase-backup-v1");
     expect(snapshot.data.notes[0]?.body).toBe("Backup me");
 
     // Dry-run restore preview

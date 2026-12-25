@@ -303,12 +303,16 @@ export async function deliverWebhook(
     }
   }
   headers.set("Content-Type", "application/json");
-  headers.set("User-Agent", "Yunus-Webhooks/1.0");
+  headers.set("User-Agent", "Flatbase-Webhooks/1.0");
+  headers.set("X-Flatbase-Event", eventName);
+  headers.set("X-Flatbase-Delivery", deliveryId);
   headers.set("X-Yunus-Event", eventName);
   headers.set("X-Yunus-Delivery", deliveryId);
 
   if (hook.secret) {
-    headers.set("X-Yunus-Signature", await signWebhookPayload(hook.secret, body));
+    const sig = await signWebhookPayload(hook.secret, body);
+    headers.set("X-Flatbase-Signature", sig);
+    headers.set("X-Yunus-Signature", sig);
   }
 
   const startedAt = Date.now();

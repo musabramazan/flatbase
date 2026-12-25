@@ -199,8 +199,8 @@ describe("Phase 6: Typed SDK, Content Revisions, CSV/JSON Transfer & Hardening",
     expect(res.status).toBe(200);
     const sdk = await res.text();
     expect(sdk).toContain("export interface PostsRow");
-    expect(sdk).toContain("export interface YunusSchema");
-    expect(sdk).toContain("export function createYunusClient(options: YunusClientOptions)");
+    expect(sdk).toContain("export interface FlatbaseSchema");
+    expect(sdk).toContain("export function createFlatbaseClient(options: FlatbaseClientOptions)");
     expect(sdk).toContain("items<K extends CollectionName>(collection: K)");
   });
 

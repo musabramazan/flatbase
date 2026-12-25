@@ -104,7 +104,7 @@ async function applyPendingSystemUpdate() {
   }
 }
 
-const MCP_DISMISS_KEY = "yunus:mcp-callout-dismissed";
+const MCP_DISMISS_KEY = "flatbase:mcp-callout-dismissed";
 
 const showMcpCallout = computed(
   () => isAdmin.value && apiKeysLoaded.value && !hasApiKeys.value && !mcpCardDismissed.value
@@ -205,7 +205,7 @@ function buildMcpSnippet(token: string) {
   return JSON.stringify(
     {
       mcpServers: {
-        yunus: {
+        flatbase: {
           url: `${window.location.origin}/api/mcp`,
           headers: {
             Authorization: `Bearer ${token}`,
@@ -232,7 +232,7 @@ async function copyTextFeedback(text: string, label: string) {
 
 async function copyMcpTemplate() {
   mcpMenuOpen.value = false;
-  await copyTextFeedback(buildMcpSnippet("<YOUR_YUNUS_API_KEY>"), "Template copied");
+  await copyTextFeedback(buildMcpSnippet("<YOUR_FLATBASE_API_KEY>"), "Template copied");
 }
 
 async function mintAndCopyMcp(scope: "read" | "*") {
@@ -274,7 +274,7 @@ async function downloadSdk() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "yunus-sdk.ts";
+    a.download = "flatbase-sdk.ts";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -624,7 +624,7 @@ function shortTime(ts: string): string {
       v-if="schemaStore.userCollections.value.length === 0 && !schemaStore.state.loading"
       class="rounded-[8px] border border-line bg-surface p-6"
     >
-      <h2 class="text-[15px] font-semibold text-ink">Get started with Yunus</h2>
+      <h2 class="text-[15px] font-semibold text-ink">Get started with Flatbase</h2>
       <p class="mt-1 text-[13px] text-muted">
         Your D1 database is connected and ready. Create your first table directly or let an AI agent
         scaffold it over <code class="font-mono text-ink">/api/mcp</code>.

@@ -392,7 +392,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
                         item,
                         field: field.name,
                         value:
-                          val === undefined || val === null || val === '__yunus_inline_null__'
+                          val === undefined || val === null || val === '__flatbase_inline_null__'
                             ? null
                             : String(val),
                       })
@@ -422,7 +422,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
                       <SelectViewport class="max-h-56 space-y-0.5 overflow-y-auto">
                         <SelectItem
                           v-if="field.nullable"
-                          value="__yunus_inline_null__"
+                          value="__flatbase_inline_null__"
                           class="relative flex h-7 cursor-pointer select-none items-center justify-between gap-2 rounded-[6px] px-2 text-xs text-faint outline-none transition-colors data-[highlighted]:bg-raised data-[highlighted]:text-ink"
                         >
                           <SelectItemText>—</SelectItemText>

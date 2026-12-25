@@ -39,7 +39,7 @@ function friendlyStatusMessage(status: number): string {
   if (status === 404) return "The requested resource was not found.";
   if (status === 429) return "Too many requests. Please wait a moment and try again.";
   if (status === 502 || status === 503 || status === 504) {
-    return "Yunus API is temporarily unavailable. Check that the Worker is running and retry.";
+    return "Flatbase API is temporarily unavailable. Check that the Worker is running and retry.";
   }
   if (status >= 500) {
     return "The server encountered an unexpected error. Please try again.";
@@ -54,7 +54,7 @@ async function safeFetch(input: string, init: RequestInit): Promise<Response> {
     throw new ApiError(
       0,
       "NETWORK_ERROR",
-      "Unable to reach the Yunus API. Check your connection or dev server and try again."
+      "Unable to reach the Flatbase API. Check your connection or dev server and try again."
     );
   }
 }

@@ -95,7 +95,7 @@ async function handleAccept() {
     <div class="w-full max-w-sm space-y-6">
       <div class="flex flex-col items-center text-center">
         <YunusMark class="h-8 w-8 text-accent" />
-        <h1 class="mt-3 text-lg font-semibold tracking-tight text-ink">Join Yunus Studio</h1>
+        <h1 class="mt-3 text-lg font-semibold tracking-tight text-ink">Join Flatbase Studio</h1>
         <p class="mt-1 text-xs text-muted">Accept your workspace invitation to get started.</p>
       </div>
 

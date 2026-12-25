@@ -362,7 +362,7 @@ export function generateOpenApiSpec(
       title: `${options.projectName} API`,
       version: `schema-v${schema.version}`,
       description:
-        "Auto-generated OpenAPI 3.1 specification introspected directly from Yunus Cloudflare D1 tables and relations.",
+        "Auto-generated OpenAPI 3.1 specification introspected directly from Flatbase Cloudflare D1 tables and relations.",
     },
     servers: [{ url: options.serverUrl }],
     components: {

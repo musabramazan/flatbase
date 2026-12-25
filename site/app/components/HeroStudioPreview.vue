@@ -66,7 +66,7 @@ const mcpOutput = computed(() => {
   if (onlyPublished.value) filter.status = { _eq: "published" };
   if (scopeTenant.value) filter.tenant_id = { _eq: "$CURRENT_TENANT" };
 
-  return `POST /api/mcp\nAuthorization: Bearer yun_k_read_9f8a...\n\n${JSON.stringify(
+  return `POST /api/mcp\nAuthorization: Bearer flt_k_read_9f8a...\n\n${JSON.stringify(
     {
       jsonrpc: "2.0",
       method: "tools/call",

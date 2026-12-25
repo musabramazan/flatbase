@@ -309,7 +309,7 @@ async function fetchItems() {
 
 function loadSavedLayout(collectionName: string): CollectionLayout {
   try {
-    const saved = localStorage.getItem(`yunus:layout:${collectionName}`);
+    const saved = localStorage.getItem(`flatbase:layout:${collectionName}`);
     if (saved === "table" || saved === "cards" || saved === "kanban" || saved === "calendar") {
       return saved;
     }
@@ -325,7 +325,7 @@ function setLayout(next: CollectionLayout) {
   layout.value = next;
   columnsOpen.value = false;
   try {
-    localStorage.setItem(`yunus:layout:${props.collection}`, next);
+    localStorage.setItem(`flatbase:layout:${props.collection}`, next);
   } catch {
     // Ignore storage access errors
   }

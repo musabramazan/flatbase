@@ -360,7 +360,7 @@ webhookRoutes.post("/:id/test", async (c) => {
     user: c.get("user"),
     payload: {
       test: true,
-      message: "Yunus webhook test delivery",
+      message: "Flatbase webhook test delivery",
     },
   });
 

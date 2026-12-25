@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { YUNUS_VERSION } from "@shared/version";
+import { FLATBASE_VERSION } from "@shared/version";
 import { HttpError } from "./lib/db";
 import { attachAuth, type AppVariables } from "./middleware/auth";
 import { authRoutes } from "./routes/auth";
@@ -101,7 +101,7 @@ app.use("/api/*", async (c, next) => {
         target.set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
         target.set(
           "Access-Control-Allow-Headers",
-          "Authorization, Content-Type, X-Yunus-Key, X-Yunus-Tenant, X-Yunus-Actor, X-Turnstile-Token, If-Match, If-None-Match, Range"
+          "Authorization, Content-Type, X-Flatbase-Key, X-Flatbase-Tenant, X-Flatbase-Actor, X-Yunus-Key, X-Yunus-Tenant, X-Yunus-Actor, X-Turnstile-Token, If-Match, If-None-Match, Range"
         );
         target.set("Access-Control-Expose-Headers", "ETag, Content-Range, Accept-Ranges, Content-Length");
         target.set("Access-Control-Max-Age", "86400");
@@ -132,8 +132,8 @@ app.get("/api/health", async (c) => {
   await c.env.DB.prepare("SELECT 1").first();
   return c.json({
     status: "ok",
-    service: "yunus",
-    version: YUNUS_VERSION,
+    service: "flatbase",
+    version: FLATBASE_VERSION,
     db: "connected",
     storage: Boolean(c.env.STORAGE),
     realtime: Boolean(c.env.REALTIME_HUB),
@@ -178,7 +178,7 @@ app.get("/api/openapi.json", async (c) => {
 
   const spec = generateOpenApiSpec(filteredSchema, {
     serverUrl: new URL(c.req.url).origin,
-    projectName: settings?.project_name ?? "Yunus",
+    projectName: settings?.project_name ?? "Flatbase",
   });
   return c.json(spec);
 });

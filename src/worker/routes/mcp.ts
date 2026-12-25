@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { CreateFieldInput, FilterRule, SchemaSnapshot, SupportedSqlType } from "@shared/types";
-import { YUNUS_VERSION } from "@shared/version";
+import { FLATBASE_VERSION } from "@shared/version";
 import { logActivity } from "../lib/activity";
 import {
   buildSchemaSnapshot,
@@ -50,7 +50,7 @@ interface McpToolDef {
 const ALL_TOOLS: McpToolDef[] = [
   {
     name: "list_collections",
-    description: "List all readable collections in the Yunus D1 database with field counts and relations.",
+    description: "List all readable collections in the Flatbase D1 database with field counts and relations.",
     readOnly: true,
     inputSchema: { type: "object", properties: {} },
   },
@@ -176,7 +176,7 @@ const ALL_TOOLS: McpToolDef[] = [
   {
     name: "get_typed_sdk",
     description:
-      "Generate the zero-dependency TypeScript Yunus Client SDK (CRUD, signed R2 URLs, Realtime subscribe) ready to write into a frontend repo.",
+      "Generate the zero-dependency TypeScript Flatbase Client SDK (CRUD, signed R2 URLs, Realtime subscribe) ready to write into a frontend repo.",
     readOnly: true,
     inputSchema: { type: "object", properties: {} },
   },
@@ -421,13 +421,13 @@ const ALL_TOOLS: McpToolDef[] = [
   {
     name: "preview_migration",
     description:
-      "Admin builder tool (dry-run): compute a non-destructive schema diff and topological data copy plan against a target Yunus instance URL. Never stores target_api_key.",
+      "Admin builder tool (dry-run): compute a non-destructive schema diff and topological data copy plan against a target Flatbase instance URL. Never stores target_api_key.",
     readOnly: true,
     adminOnly: true,
     inputSchema: {
       type: "object",
       properties: {
-        target_url: { type: "string", description: "Deployed HTTPS URL of target Yunus instance" },
+        target_url: { type: "string", description: "Deployed HTTPS URL of target Flatbase instance" },
         target_api_key: { type: "string", description: "Target admin (*) API key (ephemeral, never stored)" },
         mode: { type: "string", enum: ["schema", "data", "both"] },
         collections: { type: "array", items: { type: "string" } },
@@ -438,17 +438,17 @@ const ALL_TOOLS: McpToolDef[] = [
   {
     name: "run_migration",
     description:
-      "Admin builder tool (guarded): migrate non-destructive schema and/or data to a target Yunus instance. Always run preview_migration first and pass confirm_target_origin matching the exact target origin.",
+      "Admin builder tool (guarded): migrate non-destructive schema and/or data to a target Flatbase instance. Always run preview_migration first and pass confirm_target_origin matching the exact target origin.",
     readOnly: false,
     adminOnly: true,
     inputSchema: {
       type: "object",
       properties: {
-        target_url: { type: "string", description: "Deployed HTTPS URL of target Yunus instance" },
+        target_url: { type: "string", description: "Deployed HTTPS URL of target Flatbase instance" },
         target_api_key: { type: "string", description: "Target admin (*) API key (ephemeral, never stored)" },
         confirm_target_origin: {
           type: "string",
-          description: "Safety guardrail: must exactly match the normalized target origin (e.g. https://prod-yunus.workers.dev)",
+          description: "Safety guardrail: must exactly match the normalized target origin (e.g. https://prod-flatbase.workers.dev)",
         },
         mode: { type: "string", enum: ["schema", "data", "both"] },
         collections: { type: "array", items: { type: "string" } },
@@ -538,7 +538,7 @@ mcpRoutes.post("/", async (c) => {
       jsonRpcResult(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: "yunus-cms", version: YUNUS_VERSION },
+        serverInfo: { name: "flatbase", version: FLATBASE_VERSION },
       })
     );
   }

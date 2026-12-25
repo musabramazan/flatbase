@@ -32,7 +32,7 @@ interface Props {
   class?: string;
 }
 
-const EMPTY_SENTINEL = "__yunus_select_empty__";
+const EMPTY_SENTINEL = "__flatbase_select_empty__";
 
 const props = withDefaults(defineProps<Props>(), {
   placeholder: "Select an option...",

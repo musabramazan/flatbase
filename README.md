@@ -1,11 +1,11 @@
 <p>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/yunus-logo-dark.svg" />
-    <img src="docs/assets/yunus-logo.svg" alt="Yunus" width="44" height="44" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flatbase-logo-dark.svg" />
+    <img src="docs/assets/flatbase-logo.svg" alt="Flatbase" width="44" height="44" />
   </picture>
 </p>
 
-# Yunus
+# Flatbase
 
 A Cloudflare-native headless CMS, data studio, and backend for D1.
 
@@ -13,13 +13,13 @@ A Cloudflare-native headless CMS, data studio, and backend for D1.
 
 **[Documentation](https://musabramazan.github.io/yunus/)** · **[Quickstart](https://musabramazan.github.io/yunus/docs/getting-started/quickstart)** · **[MCP Server](https://musabramazan.github.io/yunus/docs/ai-and-mcp/mcp-server)**
 
-Yunus runs directly on top of Cloudflare Workers, D1, R2, and Durable Objects. Your SQLite tables stay plain SQLite — Yunus introspects the live schema at runtime and gives you a clean Studio, a relational REST API, role-based access control, realtime subscriptions, and a built-in MCP server out of the box.
+Flatbase runs directly on top of Cloudflare Workers, D1, R2, and Durable Objects. Your SQLite tables stay plain SQLite — Flatbase introspects the live schema at runtime and gives you a clean Studio, a relational REST API, role-based access control, realtime subscriptions, and a built-in MCP server out of the box.
 
-![Yunus Studio — Overview, Table/Cards/Kanban layouts, and Item Editor](docs/assets/studio-content.gif)
+![Flatbase Studio — Overview, Table/Cards/Kanban layouts, and Item Editor](docs/assets/studio-content.gif)
 
-## Why Yunus
+## Why Flatbase
 
-- **Your database stays yours.** Create tables in Studio, write raw SQL, or run Wrangler migrations. Yunus reads `sqlite_master` and `PRAGMA` metadata directly — no proprietary storage format or ORM lock-in.
+- **Your database stays yours.** Create tables in Studio, write raw SQL, or run Wrangler migrations. Flatbase reads `sqlite_master` and `PRAGMA` metadata directly — no proprietary storage format or ORM lock-in.
 - **One deploy, zero infrastructure.** Everything ships as a single Cloudflare Worker with static assets. No containers, no sidecars, and no separate database proxy.
 - **Built for both humans and coding agents.** Use the Studio to manage content and schemas visually, or point Claude, Cursor, Windsurf, or Antigravity at `/api/mcp` to scaffold collections, configure rules, and pull a typed SDK.
 
@@ -52,7 +52,7 @@ Mint scoped MCP keys in one click, test relational REST queries live, manage acc
 
 Click **Deploy to Cloudflare** above. Cloudflare will provision D1, R2, and Durable Objects, run migrations, and deploy the Worker. Visit your new `*.workers.dev` URL to create the initial admin account.
 
-> If `JWT_SECRET` isn't configured as a Worker secret, Yunus generates a 256-bit secret on first boot and stores it in `_cms_secrets`.
+> If `JWT_SECRET` isn't configured as a Worker secret, Flatbase generates a 256-bit secret on first boot and stores it in `_cms_secrets`.
 
 ### Run Locally
 
@@ -87,15 +87,15 @@ pnpm run deploy
 
 ## Connecting an AI Agent (MCP)
 
-Mint a scoped API key in **Settings → API Keys** (or use the 1-click **Connect MCP** button on the overview page), then add Yunus to your MCP client:
+Mint a scoped API key in **Settings → API Keys** (or use the 1-click **Connect MCP** button on the overview page), then add Flatbase to your MCP client:
 
 ```json
 {
   "mcpServers": {
-    "yunus": {
+    "flatbase": {
       "url": "https://your-instance.workers.dev/api/mcp",
       "headers": {
-        "Authorization": "Bearer yun_k_your_scoped_key"
+        "Authorization": "Bearer flt_k_your_scoped_key"
       }
     }
   }

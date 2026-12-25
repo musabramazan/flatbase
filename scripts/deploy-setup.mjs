@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Yunus Guided Cloudflare Deployment Script (Option 2: 1-Command CLI Deploy)
+ * Flatbase Guided Cloudflare Deployment Script (Option 2: 1-Command CLI Deploy)
  *
  * Automates:
  *   1. Cloudflare login check (`wrangler whoami` -> `wrangler login`)
@@ -20,7 +20,7 @@ function run(cmd, args, options = {}) {
   return res.status ?? 1;
 }
 
-console.log("\n=== Yunus — Cloudflare Workers Guided Deploy ===\n");
+console.log("\n=== Flatbase — Cloudflare Workers Guided Deploy ===\n");
 
 // 1. Verify Wrangler authentication
 console.log("[1/4] Checking Cloudflare authentication...");

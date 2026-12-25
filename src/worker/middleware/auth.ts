@@ -121,21 +121,27 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
   next
 ) => {
   const authHeader = c.req.header("Authorization");
-  const publishableHeader = c.req.header("X-Yunus-Key")?.trim();
+  const publishableHeader =
+    c.req.header("X-Flatbase-Key")?.trim() || c.req.header("X-Yunus-Key")?.trim();
   let user: AuthUser | null = null;
   let apiKeyScopes: string[] | null = null;
   let apiKeyType: ApiKeyType | null = null;
+
+  const isPublishablePrefix = (val: string) =>
+    val.startsWith("flt_pk_") || val.startsWith("yun_pk_");
+  const isSecretKeyPrefix = (val: string) =>
+    val.startsWith("flt_k_") || val.startsWith("yun_k_");
 
   let token: string | null = null;
   if (authHeader && authHeader.startsWith("Bearer ")) {
     const bearer = authHeader.slice(7).trim();
     if (bearer.length > 0) token = bearer;
-  } else if (publishableHeader && publishableHeader.startsWith("yun_pk_")) {
+  } else if (publishableHeader && isPublishablePrefix(publishableHeader)) {
     token = publishableHeader;
   }
 
   if (token) {
-    if (token.startsWith("yun_pk_")) {
+    if (isPublishablePrefix(token)) {
       const hasBaasCols = await hasBaasApiKeyColumns(c.env.DB);
       if (hasBaasCols) {
         const tokenHash = await sha256Hex(token);
@@ -223,7 +229,7 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
       const claims = await verifyJwt<{ sub?: string }>(token, secret);
       if (claims?.sub) {
         user = await loadUserById(c.env.DB, claims.sub);
-      } else if (token.startsWith("yun_k_")) {
+      } else if (isSecretKeyPrefix(token)) {
         const tokenHash = await sha256Hex(token);
         const mt = await hasMultitenancy(c.env.DB);
         const keySql = mt
@@ -310,15 +316,17 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
     }
   }
 
-  // Optional X-Yunus-Tenant / X-Yunus-Actor scoped impersonation for admin/server keys
-  const impersonatedTenantHeader = c.req.header("X-Yunus-Tenant")?.trim();
-  const impersonatedActorHeader = c.req.header("X-Yunus-Actor")?.trim();
+  // Optional X-Flatbase-Tenant / X-Flatbase-Actor (and legacy X-Yunus-*) scoped impersonation for admin/server keys
+  const impersonatedTenantHeader =
+    c.req.header("X-Flatbase-Tenant")?.trim() || c.req.header("X-Yunus-Tenant")?.trim();
+  const impersonatedActorHeader =
+    c.req.header("X-Flatbase-Actor")?.trim() || c.req.header("X-Yunus-Actor")?.trim();
   if (impersonatedTenantHeader || impersonatedActorHeader) {
     if (!user || !user.admin_access) {
       throw new HttpError(
         403,
         "FORBIDDEN",
-        "X-Yunus-Tenant and X-Yunus-Actor headers require an admin token or admin API key."
+        "X-Flatbase-Tenant and X-Flatbase-Actor headers require an admin token or admin API key."
       );
     }
 
@@ -370,7 +378,7 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
         throw new HttpError(
           400,
           "INVALID_ACTOR",
-          `X-Yunus-Actor "${impersonatedActorHeader}" does not match an existing user.`
+          `X-Flatbase-Actor "${impersonatedActorHeader}" does not match an existing user.`
         );
       }
       user = {

@@ -1,11 +1,11 @@
 ---
-title: Yunus Documentation
-description: Guides and API reference for Yunus v1.3.0 — the Cloudflare-native headless CMS, Data Studio, multi-tenant BaaS, and 25-tool MCP server.
+title: Flatbase Documentation
+description: Guides and API reference for Flatbase v1.3.0 — the Cloudflare-native headless CMS, Data Studio, multi-tenant BaaS, and 25-tool MCP server.
 category: Documentation
 navigation: false
 ---
 
-**Yunus** runs a headless CMS, relational Data Studio, multi-tenant BaaS, and native MCP server directly on **Cloudflare Workers**, **D1 (SQLite)**, **R2**, and **Durable Objects**. Your application tables stay plain SQLite with no external database or ORM lock-in.
+**Flatbase** runs a headless CMS, relational Data Studio, multi-tenant BaaS, and native MCP server directly on **Cloudflare Workers**, **D1 (SQLite)**, **R2**, and **Durable Objects**. Your application tables stay plain SQLite with no external database or ORM lock-in.
 
 ::callout{icon="i-lucide-zap" color="primary"}
 **Getting started** — Run locally in under two minutes with the [Quickstart](/docs/getting-started/quickstart), or provision Workers, D1, R2, and Durable Objects via [Deploy to Cloudflare](/docs/getting-started/deployment).
@@ -14,7 +14,7 @@ navigation: false
 ## Explore by topic
 
 ### Getting started
-- [Introduction & Architecture](/docs/getting-started/introduction) — How Yunus maps onto Workers, D1, R2, and Durable Objects.
+- [Introduction & Architecture](/docs/getting-started/introduction) — How Flatbase maps onto Workers, D1, R2, and Durable Objects.
 - [Quickstart (Local Dev)](/docs/getting-started/quickstart) — Clone, migrate local D1, seed optional demo data, and launch Studio.
 - [Deploy to Cloudflare](/docs/getting-started/deployment) — One-click Cloudflare deploy, `deploy:setup` CLI, secrets, and CORS.
 
@@ -27,7 +27,7 @@ navigation: false
 ### Auth & security
 - [Authentication & Sessions](/docs/auth-and-security/authentication) — JWT access tokens, `HttpOnly` refresh rotation with BFF grace window, session revocation, password reset, scoped and publishable keys, invites, and rate limiting.
 - [RBAC & Visual Rule Builder](/docs/auth-and-security/rbac-and-rules) — Roles, policies, field allowlists, visual row-level rules, and quick templates.
-- [Opt-In Multi-Tenancy](/docs/auth-and-security/multi-tenancy) — Automatic `$CURRENT_TENANT` isolation, `X-Yunus-Tenant` header switching, anti-spoofing write guards, tenant usage metrics, and instant 403 suspension.
+- [Opt-In Multi-Tenancy](/docs/auth-and-security/multi-tenancy) — Automatic `$CURRENT_TENANT` isolation, `X-Flatbase-Tenant` header switching, anti-spoofing write guards, tenant usage metrics, and instant 403 suspension.
 
 ### Platform & edge
 - [Files & R2 Storage](/docs/platform/files-and-r2) — Public/private visibility, signed URLs with tamper-proof disposition, R2 multipart uploads up to 5 GB, HTTP Byte-Range (`206`) streaming, and zero-buffer ZIP archives.

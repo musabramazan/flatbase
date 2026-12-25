@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Check, Copy, ExternalLink, KeyRound, Lock, Monitor, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-vue-next";
 import type { ApiKeyType, CmsEnvSecret, CmsSettings, CmsTenant, StudioThemePreference } from "@shared/types";
-import { YUNUS_VERSION } from "@shared/version";
+import { FLATBASE_VERSION } from "@shared/version";
 import { apiFetch, ApiError } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 import { useSchemaStore } from "@/stores/schema";
@@ -319,7 +319,7 @@ const mcpConfigSnippet = computed(() => {
   return JSON.stringify(
     {
       mcpServers: {
-        yunus: {
+        flatbase: {
           url: mcpEndpoint.value,
           headers: {
             Authorization: `Bearer ${tokenDisplay}`,
@@ -956,7 +956,7 @@ async function copyText(text: string, target: "token" | "curl") {
         <div class="divide-y divide-rule text-[13px]">
           <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
             <div>
-              <p class="font-medium text-ink">Yunus Version &amp; System Schema</p>
+              <p class="font-medium text-ink">Flatbase Version &amp; System Schema</p>
               <p class="text-xs text-faint">
                 {{
                   systemStatus && !systemStatus.upToDate
@@ -972,7 +972,7 @@ async function copyText(text: string, target: "token" | "curl") {
               </p>
             </div>
             <div class="flex items-center gap-2">
-              <span class="font-mono text-xs text-muted">v{{ systemStatus?.version ?? YUNUS_VERSION }}</span>
+              <span class="font-mono text-xs text-muted">v{{ systemStatus?.version ?? FLATBASE_VERSION }}</span>
               <Badge
                 v-if="systemStatus"
                 :variant="systemStatus.upToDate ? 'positive' : 'warning'"
@@ -1241,8 +1241,8 @@ async function copyText(text: string, target: "token" | "curl") {
                 class="w-36"
                 :model-value="keyTypeInput"
                 :options="[
-                  { label: 'Secret (yun_k_)', value: 'secret' },
-                  { label: 'Publishable (yun_pk_)', value: 'publishable' },
+                  { label: 'Secret (flt_k_)', value: 'secret' },
+                  { label: 'Publishable (flt_pk_)', value: 'publishable' },
                 ]"
                 @update:model-value="(val) => val && (keyTypeInput = val as ApiKeyType)"
               />
@@ -1650,7 +1650,7 @@ async function copyText(text: string, target: "token" | "curl") {
               <Badge dot variant="positive">Streamable HTTP</Badge>
             </div>
             <p class="mt-0.5 text-xs text-muted">
-              Connect Claude Desktop, Cursor, or Antigravity directly to your Yunus collections using any scoped API key.
+              Connect Claude Desktop, Cursor, or Antigravity directly to your Flatbase collections using any scoped API key.
             </p>
           </div>
           <span class="font-mono text-xs text-muted">{{ mcpEndpoint }}</span>

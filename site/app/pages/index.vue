@@ -2,7 +2,7 @@
 useSeoMeta({
   title: "Cloudflare-Native Headless CMS, Data Studio & Multi-Tenant BaaS",
   description:
-    "Yunus deploys as a single Cloudflare Worker on top of D1, R2, and Durable Objects. Keep plain SQLite tables and get a visual Studio, relational REST API, scoped RBAC, filtered realtime channels, and a 25-tool MCP server.",
+    "Flatbase deploys as a single Cloudflare Worker on top of D1, R2, and Durable Objects. Keep plain SQLite tables and get a visual Studio, relational REST API, scoped RBAC, filtered realtime channels, and a 25-tool MCP server.",
 });
 
 const DEPLOY_URL =
@@ -84,7 +84,7 @@ const securityFeatures = [
   {
     title: "Anti-spoofing tenant write guards",
     description:
-      "Tenant-scoped mutations enforce $CURRENT_TENANT and validate X-Yunus-Tenant before SQL runs. Suspended tenants are rejected immediately with 403 TENANT_SUSPENDED.",
+      "Tenant-scoped mutations enforce $CURRENT_TENANT and validate X-Flatbase-Tenant before SQL runs. Suspended tenants are rejected immediately with 403 TENANT_SUSPENDED.",
     icon: "i-lucide-lock",
   },
   {
@@ -100,7 +100,7 @@ const securityFeatures = [
   <div class="relative">
     <UPageHero
       title="A headless CMS and data studio directly on Cloudflare D1."
-      description="Yunus deploys as a single Cloudflare Worker on top of D1, R2, and Durable Objects. Keep plain SQLite tables and get a visual Studio, relational REST API, scoped RBAC, filtered realtime channels, and a 25-tool MCP server."
+      description="Flatbase deploys as a single Cloudflare Worker on top of D1, R2, and Durable Objects. Keep plain SQLite tables and get a visual Studio, relational REST API, scoped RBAC, filtered realtime channels, and a 25-tool MCP server."
       :links="[
         {
           label: 'Deploy to Cloudflare',
@@ -210,7 +210,7 @@ const securityFeatures = [
     <UPageSection
       headline="ZERO LOCK-IN"
       title="Alter a SQLite table. Query the edge API."
-      description="Yunus introspects D1 tables, foreign keys, and defaults at runtime — exposing relational REST, /api/batch, OpenAPI 3.1, and a zero-dependency typed SDK with no build step."
+      description="Flatbase introspects D1 tables, foreign keys, and defaults at runtime — exposing relational REST, /api/batch, OpenAPI 3.1, and a zero-dependency typed SDK with no build step."
     >
       <SqlToApiDemo />
     </UPageSection>
@@ -219,7 +219,7 @@ const securityFeatures = [
     <UPageSection
       headline="ACCESS & ISOLATION"
       title="Single-tenant by default. Multi-tenant when you add rows."
-      description="When _cms_tenants is empty, Yunus runs with zero tenant overhead. Add tenant records to enforce $CURRENT_TENANT scoping, X-Yunus-Tenant resolution, usage metrics, and instant 403 suspension at the edge."
+      description="When _cms_tenants is empty, Flatbase runs with zero tenant overhead. Add tenant records to enforce $CURRENT_TENANT scoping, X-Flatbase-Tenant resolution, usage metrics, and instant 403 suspension at the edge."
       orientation="horizontal"
       :features="securityFeatures"
     >

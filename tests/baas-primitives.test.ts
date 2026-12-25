@@ -173,7 +173,7 @@ describe("BaaS Primitives — Batch A (P0)", () => {
       data: { token: string; key_type: string; tenant_id: string; allowed_origins: string[] };
     };
     const pkToken = pkBody.data.token;
-    expect(pkToken.startsWith("yun_pk_")).toBe(true);
+    expect(pkToken.startsWith("flt_pk_")).toBe(true);
     expect(pkBody.data.key_type).toBe("publishable");
     expect(pkBody.data.tenant_id).toBe(tenantAId);
 

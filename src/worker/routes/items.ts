@@ -115,7 +115,7 @@ async function respondMaybeCached(
   const headers = new Headers({
     "Cache-Control": `public, max-age=${ttl}, stale-while-revalidate=${ttl * 2}`,
     ETag: etag,
-    Vary: "Origin, Authorization, X-Yunus-Key",
+    Vary: "Origin, Authorization, X-Flatbase-Key, X-Yunus-Key",
   });
 
   const ifNoneMatch = c.req.header("If-None-Match")?.trim();

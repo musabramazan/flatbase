@@ -169,11 +169,11 @@ migrateRoutes.post("/test", async (c) => {
     targetFetchJson<{ data?: SchemaSnapshot }>(origin, "/api/schema", apiKey),
   ]);
 
-  if (!healthRes.ok || healthRes.data?.service !== "yunus") {
+  if (!healthRes.ok || (healthRes.data?.service !== "flatbase" && healthRes.data?.service !== "yunus")) {
     throw new HttpError(
       400,
       "INVALID_TARGET",
-      "Target URL does not appear to be a running Yunus instance."
+      "Target URL does not appear to be a running Flatbase instance."
     );
   }
 
@@ -192,7 +192,7 @@ migrateRoutes.post("/test", async (c) => {
   return c.json({
     data: {
       origin,
-      project_name: statusRes.data?.projectName ?? "Yunus Target",
+      project_name: statusRes.data?.projectName ?? "Flatbase Target",
       schema_version: schemaRes.data?.data?.version ?? 1,
       collection_count: targetCollections.length,
       collections: targetCollections,

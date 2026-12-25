@@ -147,7 +147,7 @@ describe("Phase 7.2 & 7.3: Markdown Sanitization, Bookmarks, Scoped API Keys & I
     const created = (await createRes.json()) as {
       data: { id: string; token: string; scopes: string[]; status: string };
     };
-    expect(created.data.token.startsWith("yun_k_")).toBe(true);
+    expect(created.data.token.startsWith("flt_k_")).toBe(true);
     expect(created.data.scopes).toEqual(["read"]);
     expect(created.data.status).toBe("active");
 

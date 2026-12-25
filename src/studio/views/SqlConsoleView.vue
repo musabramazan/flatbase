@@ -144,7 +144,7 @@ function formatCell(val: unknown): string {
       :initial-ratio="42"
       :min-ratio="22"
       :max-ratio="75"
-      storage-key="yunus:sql-split"
+      storage-key="flatbase:sql-split"
       class="h-[calc(100vh-235px)] min-h-[520px]"
     >
       <template #first>
@@ -152,7 +152,7 @@ function formatCell(val: unknown): string {
           <div class="flex shrink-0 items-center justify-between border-b border-rule bg-subtle px-4 py-2 text-xs text-muted">
             <span class="flex items-center gap-1.5 font-mono">
               <Terminal class="h-3.5 w-3.5 text-accent" />
-              <span>yunus-db</span>
+              <span>flatbase-db</span>
             </span>
             <span class="text-[11px] text-faint">
               {{ readOnly ? "SELECT / PRAGMA / WITH / EXPLAIN only" : "All SQL & DDL statements enabled" }}

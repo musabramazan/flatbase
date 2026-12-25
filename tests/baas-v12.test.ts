@@ -401,7 +401,7 @@ describe("BaaS v1.2 — P0 & P1 Ergonomics, Concurrency, Batching & BFF Auth", (
     });
     expect(sdkRes.status).toBe(200);
     const sdkCode = await sdkRes.text();
-    expect(sdkCode).toContain("X-Yunus-Key");
+    expect(sdkCode).toContain("X-Flatbase-Key");
     expect(sdkCode).toContain("queryBatch(");
     expect(sdkCode).toContain("createMany(");
     expect(sdkCode).toContain("If-Match");
@@ -448,6 +448,6 @@ describe("BaaS v1.2 — P0 & P1 Ergonomics, Concurrency, Batching & BFF Auth", (
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     expect(okTransform.status).toBe(200);
-    expect(okTransform.headers.get("X-Yunus-Image-Transform")).toBe("fallback");
+    expect(okTransform.headers.get("X-Flatbase-Image-Transform")).toBe("fallback");
   });
 });

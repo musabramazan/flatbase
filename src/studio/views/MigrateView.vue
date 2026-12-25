@@ -211,7 +211,7 @@ async function handleRunMigration() {
     <div>
       <h1 class="text-[20px] font-semibold tracking-tight text-ink">Migrate Instance</h1>
       <p class="mt-0.5 text-[13px] text-muted">
-        Promote your schema or copy collection data to another Yunus instance. Target credentials
+        Promote your schema or copy collection data to another Flatbase instance. Target credentials
         are kept in memory for this run only and never saved.
       </p>
     </div>
@@ -240,7 +240,7 @@ async function handleRunMigration() {
             <Input
               v-model="targetUrl"
               type="url"
-              placeholder="https://prod-yunus.your-account.workers.dev"
+              placeholder="https://prod-flatbase.your-account.workers.dev"
             />
           </div>
           <div class="space-y-1.5">
@@ -248,7 +248,7 @@ async function handleRunMigration() {
             <Input
               v-model="targetApiKey"
               type="password"
-              placeholder="yun_k_..."
+              placeholder="flt_k_..."
               autocomplete="off"
             />
           </div>
@@ -257,7 +257,7 @@ async function handleRunMigration() {
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
           <p class="inline-flex items-center gap-1.5 text-[12px] text-faint">
             <ShieldCheck class="h-3.5 w-3.5 text-positive" />
-            <span>Requires a deployed HTTPS Yunus URL and a <code class="font-mono text-muted">*</code> scoped admin key.</span>
+            <span>Requires a deployed HTTPS Flatbase URL and a <code class="font-mono text-muted">*</code> scoped admin key.</span>
           </p>
 
           <Button

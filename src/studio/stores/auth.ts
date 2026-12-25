@@ -14,7 +14,7 @@ interface AuthState {
 
 const state = reactive<AuthState>({
   initialized: null,
-  projectName: "Yunus",
+  projectName: "Flatbase",
   user: null,
   accessToken: null,
   loading: false,

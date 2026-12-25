@@ -187,7 +187,7 @@ apiKeyRoutes.post("/", async (c) => {
 
   const hasBaasCols = await hasBaasApiKeyColumns(c.env.DB);
   const id = crypto.randomUUID();
-  const prefix = keyType === "publishable" ? "yun_pk_" : "yun_k_";
+  const prefix = keyType === "publishable" ? "flt_pk_" : "flt_k_";
   const plaintext = `${prefix}${generateSecureToken(24)}`;
   const keyPrefix = plaintext.slice(0, 14);
   const keyHash = await sha256Hex(plaintext);

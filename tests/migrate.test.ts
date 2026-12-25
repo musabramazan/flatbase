@@ -81,7 +81,7 @@ describe("Instance Migrator (/api/migrate)", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         target_url: "https://target.workers.dev",
-        target_api_key: "yun_k_secret_target_key_12345",
+        target_api_key: "flt_k_secret_target_key_12345",
       }),
     });
     expect(unauth.status).toBe(401);
@@ -94,7 +94,7 @@ describe("Instance Migrator (/api/migrate)", () => {
       },
       body: JSON.stringify({
         target_url: "http://169.254.169.254/latest",
-        target_api_key: "yun_k_secret_target_key_12345",
+        target_api_key: "flt_k_secret_target_key_12345",
       }),
     });
     expect(ssrf.status).toBe(400);
@@ -102,14 +102,14 @@ describe("Instance Migrator (/api/migrate)", () => {
 
   it("tests, previews, and executes schema + data migration without persisting target API key", async () => {
     const postedPaths: string[] = [];
-    const targetSecretKey = "yun_k_super_secret_target_token_999";
+    const targetSecretKey = "flt_k_super_secret_target_token_999";
 
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const pathname = new URL(url).pathname;
 
       if (pathname === "/api/health") {
-        return new Response(JSON.stringify({ status: "ok", service: "yunus" }), { status: 200 });
+        return new Response(JSON.stringify({ status: "ok", service: "flatbase" }), { status: 200 });
       }
       if (pathname === "/api/auth/status") {
         return new Response(JSON.stringify({ projectName: "Prod Yunus", initialized: true }), {
@@ -250,14 +250,14 @@ describe("Instance Migrator (/api/migrate)", () => {
     // Read-only key cannot call preview_migration or run_migration
     const roPreview = await callMcp(readKey, "preview_migration", {
       target_url: "https://prod-yunus.example.workers.dev",
-      target_api_key: "yun_k_target_12345678",
+      target_api_key: "flt_k_target_12345678",
     });
     expect(roPreview.status).toBe(403);
 
     // Admin calling run_migration with mismatched confirm_target_origin is blocked by guardrail
     const badConfirm = await callMcp(adminToken, "run_migration", {
       target_url: "https://prod-yunus.example.workers.dev",
-      target_api_key: "yun_k_target_12345678",
+      target_api_key: "flt_k_target_12345678",
       confirm_target_origin: "https://wrong.workers.dev",
       mode: "schema",
     });
@@ -297,7 +297,7 @@ describe("Instance Migrator (/api/migrate)", () => {
 
     const okPreview = await callMcp(adminToken, "preview_migration", {
       target_url: "https://prod-yunus.example.workers.dev",
-      target_api_key: "yun_k_target_12345678",
+      target_api_key: "flt_k_target_12345678",
       mode: "schema",
       collections: ["authors"],
     });
@@ -305,7 +305,7 @@ describe("Instance Migrator (/api/migrate)", () => {
 
     const okRun = await callMcp(adminToken, "run_migration", {
       target_url: "https://prod-yunus.example.workers.dev",
-      target_api_key: "yun_k_target_12345678",
+      target_api_key: "flt_k_target_12345678",
       confirm_target_origin: "https://prod-yunus.example.workers.dev",
       mode: "schema",
       collections: ["authors"],

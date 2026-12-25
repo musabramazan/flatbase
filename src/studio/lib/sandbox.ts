@@ -233,9 +233,9 @@ function resolveSnippetToken(authMode: SandboxAuthMode, customToken?: string): s
   if (authMode === "public") return null;
   if (authMode === "token") {
     const trimmed = customToken?.trim();
-    return trimmed && trimmed.length > 0 ? trimmed : "<YOUR_YUNUS_TOKEN>";
+    return trimmed && trimmed.length > 0 ? trimmed : "<YOUR_FLATBASE_TOKEN>";
   }
-  return "<YOUR_YUNUS_TOKEN>";
+  return "<YOUR_FLATBASE_TOKEN>";
 }
 
 function escapeShellSingleQuotes(str: string): string {
@@ -310,7 +310,7 @@ export function generateSnippets(options: {
   }
 
   const tsLines: string[] = [
-    `import type { ${rowType} } from "./yunus-types";`,
+    `import type { ${rowType} } from "./flatbase-types";`,
     ``,
     tsInitLines.length > 0
       ? `const res = await fetch("${fullUrl}", {\n${tsInitLines.join("\n")}\n});`

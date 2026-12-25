@@ -196,10 +196,10 @@ describe("Phase 5: Event Webhooks, OpenAPI 3.1 & Project Settings", () => {
       expect(pingBody.data.event).toBe("tags.create");
 
       const firstCall = captured[0]!;
-      expect(firstCall.headers.get("X-Yunus-Event")).toBe("tags.create");
+      expect(firstCall.headers.get("X-Flatbase-Event")).toBe("tags.create");
       expect(firstCall.headers.get("X-Custom-Header")).toBe("yunus-edge");
       const expectedSig = await signWebhookPayload(secret, firstCall.body);
-      expect(firstCall.headers.get("X-Yunus-Signature")).toBe(expectedSig);
+      expect(firstCall.headers.get("X-Flatbase-Signature")).toBe(expectedSig);
 
       // 2) Automatic background dispatch on item write
       const createTagRes = await api("/api/items/tags", {

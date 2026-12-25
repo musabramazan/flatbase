@@ -9,7 +9,7 @@ const props = withDefaults(defineProps<Props>(), {
   size: 26,
 });
 
-const clipId = `yunus-mark-${useId()}`;
+const clipId = `flatbase-mark-${useId()}`;
 </script>
 
 <template>

@@ -34,7 +34,7 @@ settingsRoutes.get("/", requireAuth, async (c) => {
           default_theme: row.default_theme ?? "paper",
         }
       : {
-          project_name: "Yunus",
+          project_name: "Flatbase",
           default_theme: "paper",
           schema_version: 1,
           updated_at: new Date().toISOString(),
@@ -57,7 +57,7 @@ settingsRoutes.patch("/", requireAuth, requireAdmin, async (c) => {
     "SELECT project_name, default_theme FROM _cms_settings WHERE id = 1"
   ).first<{ project_name: string; default_theme: string | null }>();
 
-  const nextName = parsed.data.project_name ?? current?.project_name ?? "Yunus";
+  const nextName = parsed.data.project_name ?? current?.project_name ?? "Flatbase";
   const nextTheme = parsed.data.default_theme ?? current?.default_theme ?? "paper";
 
   await c.env.DB.prepare(

@@ -1,11 +1,11 @@
 ---
-name: "Yunus Data Studio — Design System"
+name: "Flatbase Data Studio — Design System"
 description: "Industrial Swiss-grid developer design system pairing stark monochrome tonal surface layering, generous whitespace, and a single surgical red accent with restrained dot-matrix telemetry."
 ---
 
 ## Overview
 
-Yunus Data Studio is a developer-focused Backend-as-a-Service (BaaS) and headless CMS running on Cloudflare Workers, D1 (SQLite), and R2. Its interface is engineered for daily schema inspection, record editing, and edge telemetry—calm, legible, and high-signal without enterprise SaaS clutter.
+Flatbase Data Studio is a developer-focused Backend-as-a-Service (BaaS) and headless CMS running on Cloudflare Workers, D1 (SQLite), and R2. Its interface is engineered for daily schema inspection, record editing, and edge telemetry—calm, legible, and high-signal without enterprise SaaS clutter.
 
 The visual language adapts Nothing OS hardware minimalism to a precision developer workbench: a quiet tonal surface ladder, generous whitespace, tactile mechanical controls, monospace data readouts, and restrained dot-matrix display numerals reserved strictly for high-level telemetry and section headers. A single surgical crimson accent (`#D71921`) marks live state, active focus, and primary hardware-inspired triggers.
 
@@ -237,7 +237,7 @@ spacing:
 
 ## Elevation & Depth
 
-Yunus Data Studio rejects heavy drop shadows, glassmorphism, and boxed outlines in favor of a **quiet tonal surface ladder** and **generous whitespace**. Hierarchy comes from layered background fills and sculpted floating gaps rather than `1px` borders: the workspace canvas sits at `surface-container-lowest` (`#0D0E15`), the floating app shell (sidebar and top bar) at `surface` (`#12131A`), primary panels, table containers, and floating drawers at `surface-container-low` (`#1A1B22`), KPI tiles, secondary buttons, filter pills, inputs, and table headers at `surface-container` (`#1E1F26`), and active selections or command palettes at `surface-container-high` (`#292931`). Crisp edge cues (`primary` or `outline-variant`) are reserved strictly for keyboard focus and active selection states. No backdrop blur is used.
+Flatbase Data Studio rejects heavy drop shadows, glassmorphism, and boxed outlines in favor of a **quiet tonal surface ladder** and **generous whitespace**. Hierarchy comes from layered background fills and sculpted floating gaps rather than `1px` borders: the workspace canvas sits at `surface-container-lowest` (`#0D0E15`), the floating app shell (sidebar and top bar) at `surface` (`#12131A`), primary panels, table containers, and floating drawers at `surface-container-low` (`#1A1B22`), KPI tiles, secondary buttons, filter pills, inputs, and table headers at `surface-container` (`#1E1F26`), and active selections or command palettes at `surface-container-high` (`#292931`). Crisp edge cues (`primary` or `outline-variant`) are reserved strictly for keyboard focus and active selection states. No backdrop blur is used.
 
 ## Shapes
 

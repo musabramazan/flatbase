@@ -17,7 +17,8 @@ import { type AppVariables, loadUserById, requireAuth } from "../middleware/auth
 const ACCESS_TTL_SECONDS = 15 * 60; // 15 minutes
 const REFRESH_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 const REFRESH_GRACE_WINDOW_MS = 15_000; // 15s rotation grace window for concurrent SSR/BFF refreshes
-const REFRESH_COOKIE_NAME = "yunus_refresh";
+const REFRESH_COOKIE_NAME = "flatbase_refresh";
+const LEGACY_REFRESH_COOKIE_NAME = "yunus_refresh";
 
 const rotationGraceCache = new WeakMap<D1Database, boolean>();
 
@@ -73,14 +74,20 @@ function setRefreshCookie(c: Context<{ Bindings: Env; Variables: AppVariables }>
   });
 }
 
+function getRefreshCookie(c: Context<{ Bindings: Env; Variables: AppVariables }>): string | undefined {
+  return getCookie(c, REFRESH_COOKIE_NAME) ?? getCookie(c, LEGACY_REFRESH_COOKIE_NAME);
+}
+
 function clearRefreshCookie(c: Context<{ Bindings: Env; Variables: AppVariables }>) {
   const isHttps = c.req.url.startsWith("https://");
-  deleteCookie(c, REFRESH_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: "Lax",
-    secure: isHttps,
-    path: "/api/auth",
-  });
+  for (const name of [REFRESH_COOKIE_NAME, LEGACY_REFRESH_COOKIE_NAME]) {
+    deleteCookie(c, name, {
+      httpOnly: true,
+      sameSite: "Lax",
+      secure: isHttps,
+      path: "/api/auth",
+    });
+  }
 }
 
 async function createSessionTokens(
@@ -159,7 +166,7 @@ authRoutes.get("/status", async (c) => {
 
   return c.json({
     initialized: (countRow?.count ?? 0) > 0,
-    projectName: settingsRow?.project_name ?? "Yunus",
+    projectName: settingsRow?.project_name ?? "Flatbase",
     defaultTheme: settingsRow?.default_theme ?? "paper",
   });
 });
@@ -169,7 +176,7 @@ authRoutes.post("/setup", async (c) => {
     count: number;
   }>();
   if ((existing?.count ?? 0) > 0) {
-    throw new HttpError(409, "ALREADY_INITIALIZED", "Yunus is already initialized.");
+    throw new HttpError(409, "ALREADY_INITIALIZED", "Flatbase is already initialized.");
   }
 
   const body = await c.req.json().catch(() => null);
@@ -201,7 +208,7 @@ authRoutes.post("/setup", async (c) => {
       )
       .run();
     if ((insertRes.meta?.changes ?? 0) !== 1) {
-      throw new HttpError(409, "ALREADY_INITIALIZED", "Yunus is already initialized.");
+      throw new HttpError(409, "ALREADY_INITIALIZED", "Flatbase is already initialized.");
     }
   } catch (err) {
     if (err instanceof HttpError) throw err;
@@ -290,7 +297,7 @@ authRoutes.post("/login", async (c) => {
 
 authRoutes.post("/refresh", async (c) => {
   assertCookieOriginSafe(c);
-  const cookieToken = getCookie(c, REFRESH_COOKIE_NAME);
+  const cookieToken = getRefreshCookie(c);
   const body = (await c.req.json().catch(() => null)) as {
     refresh_token?: unknown;
     mode?: unknown;
@@ -476,7 +483,7 @@ authRoutes.post("/refresh", async (c) => {
 
 authRoutes.post("/logout", async (c) => {
   assertCookieOriginSafe(c);
-  let rawToken = getCookie(c, REFRESH_COOKIE_NAME);
+  let rawToken = getRefreshCookie(c);
   if (!rawToken) {
     const body = (await c.req.json().catch(() => null)) as { refresh_token?: unknown } | null;
     if (body && typeof body.refresh_token === "string" && body.refresh_token.trim()) {
@@ -622,7 +629,7 @@ authRoutes.post("/password-reset/request", async (c) => {
     return c.json({ data: { ok: true } });
   }
 
-  // Scoped admins (X-Yunus-Tenant) can only initiate resets for users in their scoped tenant
+  // Scoped admins (X-Flatbase-Tenant) can only initiate resets for users in their scoped tenant
   if (caller?.scoped_tenant && (!caller.tenant_id || userRow.tenant_id !== caller.tenant_id)) {
     throw new HttpError(
       403,

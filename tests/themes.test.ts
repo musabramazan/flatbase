@@ -89,7 +89,7 @@ describe("Studio Theme Settings API", () => {
     expect(patchThemeRes.status).toBe(200);
     const updated = ((await patchThemeRes.json()) as { data: CmsSettings }).data;
     expect(updated.default_theme).toBe("obsidian");
-    expect(updated.project_name).toBe("Yunus");
+    expect(updated.project_name).toBe("Flatbase");
 
     // Partial update of project_name preserves default_theme
     const patchNameRes = await api("/api/settings", {

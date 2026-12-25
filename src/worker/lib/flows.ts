@@ -321,7 +321,7 @@ export async function executeFlow(
 
         const method = op.method ?? "POST";
         const headers: Record<string, string> = {
-          "User-Agent": "Yunus-Flows/1.0",
+          "User-Agent": "Flatbase-Flows/1.0",
         };
         if (op.headers) {
           for (const [hk, hv] of Object.entries(op.headers)) {

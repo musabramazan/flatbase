@@ -242,12 +242,12 @@ async function copyCodegen() {
 function downloadCodegen() {
   const filename =
     codegenMode.value === "types"
-      ? "yunus.d.ts"
+      ? "flatbase.d.ts"
       : codegenMode.value === "sdk"
-        ? "yunus-client.ts"
+        ? "flatbase-client.ts"
         : codegenMode.value === "sql"
           ? "schema.sql"
-          : "yunus.snapshot.json";
+          : "flatbase.snapshot.json";
   const blob = new Blob([activeCodeOutput.value], { type: "text/plain;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -520,8 +520,8 @@ function downloadCodegen() {
         <div class="inline-flex rounded-[6px] border border-line bg-ground p-1">
           <button
             v-for="m in [
-              { id: 'types', label: 'TypeScript (yunus.d.ts)' },
-              { id: 'sdk', label: 'Typed SDK (yunus-client.ts)' },
+              { id: 'types', label: 'TypeScript (flatbase.d.ts)' },
+              { id: 'sdk', label: 'Typed SDK (flatbase-client.ts)' },
               { id: 'sql', label: 'Migration SQL (schema.sql)' },
               { id: 'snapshot', label: 'Snapshot (JSON)' },
             ]"
