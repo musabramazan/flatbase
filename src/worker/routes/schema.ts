@@ -274,9 +274,9 @@ schemaRoutes.post("/schema/sync", async (c) => {
       const f = col.fields[i]!;
       stmts.push(
         c.env.DB.prepare(
-          `INSERT OR IGNORE INTO _cms_fields (collection, field, interface, display, sort)
-           VALUES (?, ?, ?, ?, ?)`
-        ).bind(col.collection, f.name, f.interface, f.display, i + 1)
+          `INSERT OR IGNORE INTO _cms_fields (id, collection, field, interface, display, sort)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        ).bind(crypto.randomUUID(), col.collection, f.name, f.interface, f.display, i + 1)
       );
       stmtKinds.push("field");
     }

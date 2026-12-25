@@ -233,6 +233,44 @@ describe("Flatbase v1.4.0 — Enums, Atomic Batch Increment/Where, Tenant Provis
     );
     const draftsJson = (await checkDrafts.json()) as { data: unknown[] };
     expect(draftsJson.data.length).toBe(0);
+
+    // Concurrent race: two parallel multi-op batches compete for the remaining 60 credits.
+    // Exactly one must commit (creating 1 side-effect row) and the other must roll back completely with 409.
+    const makeRaceReq = () =>
+      api("/api/batch", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          operations: [
+            {
+              op: "create",
+              collection: "orders",
+              data: { state: "draft", credits: 777 },
+            },
+            {
+              op: "update",
+              collection: "orders",
+              id: orderId,
+              increment: { credits: -60 },
+              where: { credits: { _gte: 60 } },
+            },
+          ],
+        }),
+      });
+
+    const [r1, r2] = await Promise.all([makeRaceReq(), makeRaceReq()]);
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
+
+    const raceSideEffects = await api(
+      `/api/items/orders?filter=${encodeURIComponent(JSON.stringify({ credits: { _eq: 777 } }))}`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    const sideEffectsJson = (await raceSideEffects.json()) as { data: unknown[] };
+    expect(sideEffectsJson.data.length).toBe(1);
   });
 
   it("atomically provisions tenant + owner user via POST /api/tenants/provision without orphan tenants", async () => {
@@ -394,6 +432,16 @@ describe("Flatbase v1.4.0 — Enums, Atomic Batch Increment/Where, Tenant Provis
     };
     expect(sync1Json.data.syncedCollections).toBeGreaterThanOrEqual(1);
     expect(sync1Json.data.syncedFields).toBeGreaterThanOrEqual(3);
+
+    // Every synced _cms_fields row must have a non-null UUID id
+    const syncedFieldRows = await testEnv.DB.prepare(
+      `SELECT id, field FROM _cms_fields WHERE collection = 'raw_ledger'`
+    ).all<{ id: string | null; field: string }>();
+    expect((syncedFieldRows.results ?? []).length).toBe(3);
+    for (const row of syncedFieldRows.results ?? []) {
+      expect(typeof row.id).toBe("string");
+      expect(row.id!.length).toBeGreaterThan(10);
+    }
 
     // Second sync is idempotent (0 new rows)
     const sync2 = await api("/api/schema/sync", {

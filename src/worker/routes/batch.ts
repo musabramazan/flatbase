@@ -167,10 +167,12 @@ batchRoutes.post("/batch", async (c) => {
   const metaList: Array<{
     op: "create" | "update" | "delete";
     collection: CollectionSchema;
+    stmtIndex: number;
     id?: string | number;
     writtenBody?: Record<string, unknown>;
     hasWhere?: boolean;
   }> = [];
+  let hasAnyWhereGuard = false;
 
   for (const op of ops) {
     const collection = assertCollection(schema, op.collection);
@@ -184,8 +186,9 @@ batchRoutes.post("/batch", async (c) => {
 
     if (op.op === "create") {
       const prepared = await prepareScalarInsertWithRbac(c.env.DB, collection, op.data, ctx);
+      const stmtIndex = preparedStmts.length;
       preparedStmts.push(prepared.statement);
-      metaList.push({ op: "create", collection, writtenBody: prepared.writtenBody });
+      metaList.push({ op: "create", collection, stmtIndex, writtenBody: prepared.writtenBody });
     } else if (op.op === "update") {
       const pkVal = coercePkParam(collection, op.id);
       const hasWhere = Boolean(op.where && Object.keys(op.where).length > 0);
@@ -201,10 +204,20 @@ batchRoutes.post("/batch", async (c) => {
           where: op.where as FilterRule | undefined,
         }
       );
+      const stmtIndex = preparedStmts.length;
       preparedStmts.push(prepared.statement);
+      if (hasWhere) {
+        // Force SQLite to abort and roll back the entire DB.batch() transaction
+        // if a concurrent race caused the guarded UPDATE to affect 0 rows.
+        hasAnyWhereGuard = true;
+        preparedStmts.push(
+          c.env.DB.prepare(`SELECT CASE WHEN changes() = 0 THEN json('{') ELSE 1 END AS ok`)
+        );
+      }
       metaList.push({
         op: "update",
         collection,
+        stmtIndex,
         id: pkVal,
         writtenBody: prepared.writtenBody,
         hasWhere,
@@ -212,8 +225,9 @@ batchRoutes.post("/batch", async (c) => {
     } else {
       const pkVal = coercePkParam(collection, op.id);
       const stmt = await prepareDeleteWithRbac(c.env.DB, schema, collection, pkVal, ctx);
+      const stmtIndex = preparedStmts.length;
       preparedStmts.push(stmt);
-      metaList.push({ op: "delete", collection, id: pkVal });
+      metaList.push({ op: "delete", collection, stmtIndex, id: pkVal });
     }
   }
 
@@ -221,6 +235,13 @@ batchRoutes.post("/batch", async (c) => {
   try {
     batchResults = await c.env.DB.batch<Record<string, unknown>>(preparedStmts);
   } catch (err) {
+    if (hasAnyWhereGuard && err instanceof Error && /malformed JSON/i.test(err.message)) {
+      throw new HttpError(
+        409,
+        "CONDITION_FAILED",
+        "Conditional where guard failed during atomic batch execution; all batch operations were rolled back."
+      );
+    }
     const mapped = mapSqliteError(err);
     if (mapped) throw mapped;
     throw err;
@@ -229,7 +250,7 @@ batchRoutes.post("/batch", async (c) => {
   const responseItems: Array<Record<string, unknown>> = [];
   for (let i = 0; i < metaList.length; i++) {
     const meta = metaList[i]!;
-    const res = batchResults[i];
+    const res = batchResults[meta.stmtIndex];
 
     if (meta.op === "delete") {
       const idStr = String(meta.id);
