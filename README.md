@@ -11,7 +11,7 @@ A Cloudflare-native headless CMS, data studio, and backend for D1.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase)
 
-**[Documentation](https://musabramazan.github.io/flatbase/)** · **[Quickstart](https://musabramazan.github.io/flatbase/docs/getting-started/quickstart)** · **[MCP Server](https://musabramazan.github.io/flatbase/docs/ai-and-mcp/mcp-server)**
+**[Documentation](https://flatbase.dev/)** · **[Quickstart](https://flatbase.dev/docs/getting-started/quickstart)** · **[MCP Server](https://flatbase.dev/docs/ai-and-mcp/mcp-server)**
 
 Flatbase runs directly on top of Cloudflare Workers, D1, R2, and Durable Objects. Your SQLite tables stay plain SQLite — Flatbase introspects the live schema at runtime and gives you a clean Studio, a relational REST API, role-based access control, realtime subscriptions, and a built-in MCP server out of the box.
 
@@ -120,4 +120,4 @@ pnpm run security:check  # Run static security checks + security tests
 pnpm run build           # Production build into dist/
 ```
 
-For API reference, RBAC rules, multi-tenancy, and deployment guides, see the **[documentation](https://musabramazan.github.io/flatbase/)**.
+For API reference, RBAC rules, multi-tenancy, and deployment guides, see the **[documentation](https://flatbase.dev/)**.

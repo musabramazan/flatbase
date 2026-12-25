@@ -1,0 +1,32 @@
+# Flatbase
+
+> Flatbase is an open-source (MIT), Cloudflare-native headless CMS, relational Data Studio, multi-tenant Backend-as-a-Service (BaaS), and 25-tool MCP server running as a single Cloudflare Worker directly on Cloudflare D1 (SQLite), R2, and Durable Objects.
+
+- Website: https://flatbase.dev
+- GitHub: https://github.com/musabramazan/flatbase
+- License: MIT (no commercial revenue cap)
+- Current Release: v1.3.0
+- Full LLM Reference: https://flatbase.dev/llms-full.txt
+
+## Why Developers Choose Flatbase
+- **Single-Worker Zero-Ops Deploy**: Hono REST API, Vue 3 Data Studio, R2 media streaming, Durable Objects WebSockets, and `/api/mcp` ship in one Cloudflare Worker (~24 ms startup, zero external Postgres cluster, no 7-day auto-pause, $0 R2 egress).
+- **Zero-Lock-In D1 Introspection**: Reads SQLite `sqlite_master` and batched `PRAGMA` metadata at runtime. User tables stay plain SQLite; internal state lives in `_cms_*` tables.
+- **Native 25-Tool MCP Server**: Built-in Streamable HTTP JSON-RPC 2.0 endpoint (`/api/mcp`) with RBAC-scoped API keys (`read`, `write`, `*`) so Cursor, Claude Code, Windsurf, and Antigravity can scaffold schemas, configure permissions, and pull a zero-dependency TypeScript SDK.
+- **Full Edge Stack**: Visual RBAC rule builder, opt-in multi-tenancy (`$CURRENT_TENANT`, `X-Flatbase-Tenant`, instant 403 suspension), Durable Objects filtered Realtime, R2 multipart uploads up to 5 GB + HTTP Byte-Range (`206`) + zero-buffer PKZIP streaming (`/api/files/archive`), Event/Cron Flows, HMAC webhooks, D1→R2 backups, and Instance Migrator.
+
+## Documentation
+- [Introduction & Architecture](https://flatbase.dev/docs/getting-started/introduction): How Flatbase maps onto Workers, D1, R2, and Durable Objects.
+- [Quickstart](https://flatbase.dev/docs/getting-started/quickstart): Run locally in under two minutes.
+- [Deploy to Cloudflare](https://flatbase.dev/docs/getting-started/deployment): 1-click deploy, CLI provisioning, secrets, and CORS.
+- [Studio Guide](https://flatbase.dev/docs/data-and-studio/studio-guide): Table, Cards, Kanban, Calendar views, Markdown editor, bookmarks, and bulk CSV/JSON import.
+- [Schema Studio & Live DDL](https://flatbase.dev/docs/data-and-studio/schema-and-ddl): Visual ERD, runtime DDL, SQL Console, and portable JSON snapshots.
+- [Relational REST API](https://flatbase.dev/docs/data-and-studio/rest-api): M2O/O2M/M2M hydration, filter AST, SQL aggregations, `/api/batch`, and `ETag` optimistic concurrency.
+- [Typed SDK & OpenAPI](https://flatbase.dev/docs/data-and-studio/sdk-and-openapi): Auto-generated zero-dependency TypeScript SDK (`/api/schema/sdk.ts`) and OpenAPI 3.1.
+- [Authentication & Sessions](https://flatbase.dev/docs/auth-and-security/authentication): JWT, HttpOnly refresh rotation with BFF grace window, session revocation, password reset, scoped & publishable keys.
+- [RBAC & Visual Rule Builder](https://flatbase.dev/docs/auth-and-security/rbac-and-rules): Roles, policies, field allowlists, and compiled SQLite row-level predicates.
+- [Opt-In Multi-Tenancy](https://flatbase.dev/docs/auth-and-security/multi-tenancy): Zero-overhead single-tenant default, `$CURRENT_TENANT` isolation, `X-Flatbase-Tenant` scoping, usage metrics, and 403 suspension.
+- [Files & R2 Storage](https://flatbase.dev/docs/platform/files-and-r2): Public/private files, signed URLs with tamper-proof disposition, 5 GB multipart uploads, HTTP Byte-Range streaming, and streaming ZIP archives.
+- [Realtime (Durable Objects)](https://flatbase.dev/docs/platform/realtime): 30-second tickets, WebSocket Hibernation, and server-side field-filtered subscriptions.
+- [Flows, Cron & Webhooks](https://flatbase.dev/docs/platform/flows-and-webhooks): Event/schedule/manual Flows, SSRF protection, delivery retries, and HMAC-SHA256 webhooks.
+- [Revisions, Backups & Audit](https://flatbase.dev/docs/platform/revisions-and-audit): Version history, rollback, D1→R2 backups, and audit logs.
+- [Built-in MCP Server](https://flatbase.dev/docs/ai-and-mcp/mcp-server): All 25 RBAC-enforced JSON-RPC 2.0 tools and client setup for Claude, Cursor, Windsurf, and Antigravity.

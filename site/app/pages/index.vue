@@ -1,8 +1,77 @@
 <script setup lang="ts">
+const SITE_URL = "https://flatbase.dev";
+
 useSeoMeta({
   title: "Cloudflare-Native Headless CMS, Data Studio & Multi-Tenant BaaS",
+  ogTitle: "Flatbase — Headless CMS, Data Studio & BaaS on Cloudflare D1",
   description:
     "Flatbase deploys as a single Cloudflare Worker on top of D1, R2, and Durable Objects. Keep plain SQLite tables and get a visual Studio, relational REST API, scoped RBAC, filtered realtime channels, and a 25-tool MCP server.",
+  ogDescription:
+    "Single-Worker Cloudflare D1 headless CMS, Data Studio, multi-tenant BaaS, R2 media streaming, Durable Objects realtime, and a 25-tool RBAC MCP server.",
+});
+
+const faqs = [
+  {
+    q: "What makes Flatbase different from Directus, PocketBase, and Supabase?",
+    a: "Flatbase combines Directus-style runtime SQL introspection and a multi-view Data Studio with PocketBase's single-unit simplicity, running 100% serverlessly on Cloudflare Workers, D1, R2, and Durable Objects under the MIT license—with ~24 ms cold starts, zero external Postgres hosting, no 7-day free-tier auto-pause, and no $5M BSL commercial cap.",
+  },
+  {
+    q: "Does Flatbase lock my Cloudflare D1 schema into an ORM or proprietary format?",
+    a: "No. Flatbase introspects standard SQLite sqlite_master and PRAGMA metadata at runtime. Your application tables remain plain SQLite managed via Wrangler migrations, raw SQL, or Schema Studio; internal platform state stays isolated in _cms_* tables.",
+  },
+  {
+    q: "How do AI coding agents like Cursor, Claude Code, and Antigravity connect to Flatbase?",
+    a: "Flatbase ships a native Streamable HTTP JSON-RPC 2.0 MCP server at /api/mcp exposing 25 RBAC-enforced tools. Mint a read-only, write, or admin (*) scoped API key in one click to let agents inspect schemas, scaffold collections, configure permissions, and download the generated zero-dependency TypeScript SDK.",
+  },
+  {
+    q: "Can Flatbase handle large video/media uploads and multi-tenant SaaS workloads?",
+    a: "Yes. Flatbase supports private R2 storage with tamper-proof signed URLs, R2 multipart uploads up to 5 GB, HTTP Byte-Range (206) streaming, and zero-buffer PKZIP downloads. Multi-tenancy is opt-in: add rows to _cms_tenants to activate automatic $CURRENT_TENANT isolation, X-Flatbase-Tenant scoping, usage metrics, and instant 403 suspension.",
+  },
+  {
+    q: "How much does it cost to run Flatbase on Cloudflare?",
+    a: "Flatbase is 100% open-source under the MIT license. It runs on Cloudflare's free tier for prototyping and hobby projects, or Cloudflare's $5/month Workers Paid plan for production workloads with zero R2 egress fees.",
+  },
+];
+
+useHead({
+  script: [
+    {
+      type: "application/ld+json",
+      innerHTML: JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        name: "Flatbase",
+        applicationCategory: "DeveloperApplication",
+        operatingSystem: "Cloudflare Workers",
+        softwareVersion: "1.3.0",
+        license: "https://opensource.org/licenses/MIT",
+        url: SITE_URL,
+        codeRepository: "https://github.com/musabramazan/flatbase",
+        description:
+          "Open-source Cloudflare-native headless CMS, relational Data Studio, multi-tenant BaaS, and 25-tool MCP server on Workers, D1 (SQLite), R2, and Durable Objects.",
+        offers: {
+          "@type": "Offer",
+          price: "0",
+          priceCurrency: "USD",
+        },
+      }),
+    },
+    {
+      type: "application/ld+json",
+      innerHTML: JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        mainEntity: faqs.map((item) => ({
+          "@type": "Question",
+          name: item.q,
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: item.a,
+          },
+        })),
+      }),
+    },
+  ],
 });
 
 const DEPLOY_URL =
@@ -274,6 +343,28 @@ const securityFeatures = [
               </span>
             </div>
           </div>
+        </div>
+      </div>
+    </UPageSection>
+
+    <!-- Technical FAQ (SEO & AEO) -->
+    <UPageSection
+      headline="ARCHITECTURE FAQ"
+      title="Common questions"
+      description="Direct answers on Cloudflare D1 lock-in, comparisons with Directus and PocketBase, MCP agent workflows, and licensing."
+    >
+      <div class="grid gap-3 md:grid-cols-2">
+        <div
+          v-for="item in faqs"
+          :key="item.q"
+          class="rounded-[16px] bg-elevated p-5"
+        >
+          <h3 class="text-[14.5px] font-semibold tracking-tight text-highlighted">
+            {{ item.q }}
+          </h3>
+          <p class="mt-2 text-sm leading-relaxed text-muted">
+            {{ item.a }}
+          </p>
         </div>
       </div>
     </UPageSection>

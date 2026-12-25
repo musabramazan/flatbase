@@ -1,0 +1,35 @@
+# Flatbase — Complete Technical Reference (v1.3.0)
+
+Website: https://flatbase.dev
+Repository: https://github.com/musabramazan/flatbase
+License: MIT
+
+## 1. Overview & Architecture
+Flatbase is an open-source, Cloudflare-native headless CMS, relational Data Studio, multi-tenant BaaS, and 25-tool MCP server. It deploys as a single Cloudflare Worker combining:
+- **Hono REST API (`/api/*`)** + **Vue 3 Data Studio SPA** (Cloudflare Static Assets)
+- **Cloudflare D1 (SQLite)**: Runtime introspection via `sqlite_master` and batched `PRAGMA` calls. User tables stay plain SQLite; internal metadata lives in `_cms_*` tables.
+- **Cloudflare R2**: Public/private object storage, signed URLs with tamper-proof `download` / `filename`, multipart uploads up to 5 GB, HTTP Byte-Range (`206`/`416`/`HEAD`) streaming, media metadata (`duration_sec`, `width`, `height`, `fps`, `poster_file_id`), and zero-buffer PKZIP streaming via `POST /api/files/archive`.
+- **Cloudflare Durable Objects (`RealtimeHub`)**: WebSocket Hibernation rooms per collection/tenant with 30-second signed tickets and server-side field filtering (up to 5 RBAC-checked keys).
+
+## 2. How Flatbase Compares
+- **vs. Directus**: Matches Directus's signature runtime SQL introspection, multi-view Studio, visual RBAC, and Flows — under **MIT** (no $5M BSL commercial cap) with zero Node/Postgres hosting ops.
+- **vs. PocketBase**: Matches PocketBase's single-unit simplicity and SQLite foundation, running **serverlessly on Cloudflare Workers + D1 + R2** (no VPS, no manual backups/TLS, global edge).
+- **vs. Supabase**: No 7-day free-tier auto-pause, no cross-network Postgres latency from Workers, and includes a full multi-view CMS Studio (Table, Cards, Kanban, Calendar, Markdown, Revisions).
+- **vs. Payload v3 on D1**: ~24 ms cold start (vs. 3–6s OpenNext/Next.js bundles) and runtime DDL without schema-in-code redeploy cycles.
+- **vs. SonicJS / FlareCMS**: Runtime SQLite introspection (no Drizzle schema lock-in), visual ERD & SQL Console, Durable Objects filtered Realtime, opt-in multi-tenancy, 5 GB R2 streaming, D1→R2 backups, Instance Migrator, and a 25-tool RBAC MCP server.
+
+## 3. Core API Surface
+- **Items CRUD**: `GET/POST /api/items/:collection` (supports single object or bulk array create), `GET/PATCH/DELETE /api/items/:collection/:id`, `GET /api/items/:collection/by/:field/:value`.
+- **Queries**: `?fields=*,author_id.name`, JSON filter AST (`_eq`, `_neq`, `_gt`, `_gte`, `_lt`, `_lte`, `_in`, `_nin`, `_contains`, `_icontains`, `_starts_with`, `_ends_with`, `_null`, `_nnull`, `_and`, `_or`), `?sort=`, `?search=`, `?limit=`, `?offset=`, `?aggregate[count]=*`, `?groupBy=`.
+- **Concurrency & Batching**: `ETag` + `If-Match` (`412 Precondition Failed`), atomic `POST /api/batch`, parallel read `POST /api/query/batch`.
+- **Auth & Sessions**: `POST /api/auth/setup`, `POST /api/auth/login` (`mode: "cookie" | "json"`), `POST /api/auth/refresh` (15s rotation grace window), `POST /api/auth/logout`, `GET/DELETE /api/auth/sessions`, `POST /api/auth/password-reset/request` & `/confirm`.
+- **Keys & Headers**: `Authorization: Bearer <jwt | flt_k_...>`, `X-Flatbase-Key: flt_pk_...`, `X-Flatbase-Tenant: <id|slug>`, `X-Flatbase-Actor: <userId>`, `X-Turnstile-Token: <token>`.
+- **Schema & SDK**: `GET /api/schema`, `POST /api/collections` (supports `ifNotExists` & BaaS options), `PUT /api/permissions/batch`, `GET /api/schema/sdk.ts` (`createFlatbaseClient`), `GET /api/openapi.json`.
+- **Files & Media**: `GET/POST /api/files`, `POST /api/files/presign`, `POST /api/files/complete`, `POST /api/files/multipart/{create,complete}`, `PUT /api/files/multipart/part`, `DELETE /api/files/multipart/abort`, `POST /api/files/:id/sign`, `GET/HEAD /api/assets/:id` (Byte-Range + image transforms), `POST /api/files/archive` (streaming ZIP).
+- **Backups & Migration**: `GET/POST /api/backups`, `POST /api/backups/restore` (dry-run & confirm), `POST /api/migrate/preview` & `/run`.
+
+## 4. Native MCP Server (`/api/mcp`)
+Streamable HTTP JSON-RPC 2.0 endpoint exposing 25 RBAC-enforced tools:
+- **Read (`read` scope)**: `list_collections`, `describe_collection`, `query_items`, `get_item`, `aggregate_items`, `list_files`, `get_typescript_types`, `get_typed_sdk`, `export_schema_snapshot`.
+- **Write (`write` scope)**: `create_item`, `update_item`, `delete_item`, `batch_write`.
+- **Admin Builder (`*` scope)**: `create_collection`, `add_field`, `list_roles_and_policies`, `upsert_permission`, `batch_permissions`, `list_tenants`, `create_tenant`, `list_flows`, `create_flow`, `create_webhook`, `preview_migration`, `run_migration`.

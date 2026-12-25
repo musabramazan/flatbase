@@ -69,7 +69,31 @@ const communityLinks = [
 
 useSeoMeta({
   title: () => page.value?.title ?? "Documentation",
+  ogTitle: () => `${page.value?.title ?? "Documentation"} · Flatbase Docs`,
   description: () => page.value?.description ?? "",
+  ogDescription: () => page.value?.description ?? "",
+});
+
+useHead({
+  script: [
+    {
+      type: "application/ld+json",
+      innerHTML: computed(() =>
+        JSON.stringify({
+          "@context": "https://schema.org",
+          "@type": "TechArticle",
+          headline: page.value?.title ?? "Flatbase Documentation",
+          description: page.value?.description ?? "",
+          url: `https://flatbase.dev${normalizedPath.value}`,
+          publisher: {
+            "@type": "Organization",
+            name: "Flatbase",
+            url: "https://flatbase.dev",
+          },
+        })
+      ),
+    },
+  ],
 });
 </script>
 

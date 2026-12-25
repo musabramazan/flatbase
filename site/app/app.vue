@@ -3,6 +3,33 @@ import type { NavigationMenuItem, FooterColumn } from "@nuxt/ui";
 
 const route = useRoute();
 
+const SITE_URL = "https://flatbase.dev";
+const canonicalUrl = computed(() => {
+  const clean = route.path.replace(/\/+$/, "");
+  return clean ? `${SITE_URL}${clean}` : `${SITE_URL}/`;
+});
+
+useHead({
+  htmlAttrs: { lang: "en" },
+  link: [
+    { rel: "canonical", href: canonicalUrl },
+    {
+      rel: "alternate",
+      type: "text/plain",
+      href: `${SITE_URL}/llms.txt`,
+      title: "Flatbase LLM Documentation Index",
+    },
+  ],
+  meta: [
+    { property: "og:site_name", content: "Flatbase" },
+    { property: "og:type", content: "website" },
+    { property: "og:url", content: canonicalUrl },
+    { property: "og:image", content: `${SITE_URL}/og-image.svg` },
+    { name: "twitter:card", content: "summary_large_image" },
+    { name: "twitter:image", content: `${SITE_URL}/og-image.svg` },
+  ],
+});
+
 const { data: navigation } = await useAsyncData("docs-navigation", () =>
   queryCollectionNavigation("docs")
 );
