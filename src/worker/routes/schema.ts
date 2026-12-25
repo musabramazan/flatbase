@@ -22,7 +22,7 @@ import {
 import { assertCollection, HttpError } from "../lib/db";
 import { compileFilter, type QueryContext } from "../lib/query";
 import { getEffectivePermission, getReadableCollections } from "../lib/rbac";
-import { getSchema, quoteIdent } from "../lib/schema";
+import { clearSchemaCache, getSchema, quoteIdent } from "../lib/schema";
 import { type AppVariables, requireAdmin, requireAuth } from "../middleware/auth";
 
 export const schemaRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -248,6 +248,72 @@ schemaRoutes.post("/schema/apply", async (c) => {
     allowDestructive: Boolean(body.allowDestructive),
   });
   return c.json({ data: result });
+});
+
+/**
+ * POST /api/schema/sync — Reconcile raw D1 SQL tables & columns (e.g. created via
+ * `wrangler d1 migrations apply`) into `_cms_collections` and `_cms_fields` metadata
+ * without mutating any table DDL.
+ */
+schemaRoutes.post("/schema/sync", async (c) => {
+  const snapshot = await getSchema(c.env.DB, { forceRefresh: true });
+  const userCollections = Object.values(snapshot.collections).filter((col) => !col.isSystem);
+
+  const stmts: D1PreparedStatement[] = [];
+  const stmtKinds: Array<"collection" | "field"> = [];
+
+  for (const col of userCollections) {
+    stmts.push(
+      c.env.DB.prepare(`INSERT OR IGNORE INTO _cms_collections (collection) VALUES (?)`).bind(
+        col.collection
+      )
+    );
+    stmtKinds.push("collection");
+
+    for (let i = 0; i < col.fields.length; i++) {
+      const f = col.fields[i]!;
+      stmts.push(
+        c.env.DB.prepare(
+          `INSERT OR IGNORE INTO _cms_fields (collection, field, interface, display, sort)
+           VALUES (?, ?, ?, ?, ?)`
+        ).bind(col.collection, f.name, f.interface, f.display, i + 1)
+      );
+      stmtKinds.push("field");
+    }
+  }
+
+  let syncedCollections = 0;
+  let syncedFields = 0;
+
+  if (stmts.length > 0) {
+    const results = await c.env.DB.batch(stmts);
+    for (let i = 0; i < results.length; i++) {
+      const changes = results[i]?.meta?.changes ?? 0;
+      if (changes > 0) {
+        if (stmtKinds[i] === "collection") syncedCollections += changes;
+        else syncedFields += changes;
+      }
+    }
+  }
+
+  if (syncedCollections > 0 || syncedFields > 0) {
+    clearSchemaCache();
+  }
+
+  await logActivity(c.env.DB, {
+    action: "ddl",
+    collection: "_cms_collections",
+    user: c.get("user"),
+    comment: `Synced D1 schema metadata (${syncedCollections} collections, ${syncedFields} fields)`,
+  });
+
+  return c.json({
+    data: {
+      syncedCollections,
+      syncedFields,
+      totalCollections: userCollections.length,
+    },
+  });
 });
 
 // ---------- COLLECTIONS ----------

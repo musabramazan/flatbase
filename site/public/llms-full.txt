@@ -1,4 +1,4 @@
-# Flatbase — Complete Technical Reference (v1.3.0)
+# Flatbase — Complete Technical Reference (v1.4.0)
 
 Website: https://flatbase.dev
 Repository: https://github.com/musabramazan/flatbase

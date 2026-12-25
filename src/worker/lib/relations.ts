@@ -1,6 +1,7 @@
 import type {
   CollectionSchema,
   FieldMeta,
+  FilterRule,
   SchemaSnapshot,
 } from "@shared/types";
 import {
@@ -12,6 +13,7 @@ import {
 } from "./db";
 import {
   compileFilter,
+  compileUserFilterWithRbac,
   evaluateFilterRule,
   findRelationForKey,
   type QueryContext,
@@ -1091,8 +1093,14 @@ export async function prepareScalarInsertWithRbac(
   };
 }
 
+export interface ScalarUpdateOptions {
+  increment?: Record<string, number>;
+  where?: FilterRule;
+}
+
 /**
  * Prepares a scalar UPDATE statement with full RBAC, row-filter & tenant verification,
+ * optional atomic numeric increments, optional conditional `where` guards,
  * presets, validation, and type coercion — suitable for atomic D1 DB.batch() execution.
  */
 export async function prepareScalarUpdateWithRbac(
@@ -1101,7 +1109,8 @@ export async function prepareScalarUpdateWithRbac(
   collection: CollectionSchema,
   pkValue: string | number,
   rawBody: Record<string, unknown>,
-  ctx: QueryContext
+  ctx: QueryContext,
+  options?: ScalarUpdateOptions
 ): Promise<PreparedBatchOp> {
   if (collection.type === "view") {
     throw new HttpError(400, "READONLY_COLLECTION", `View "${collection.collection}" is read-only.`);
@@ -1138,6 +1147,47 @@ export async function prepareScalarUpdateWithRbac(
     );
   }
 
+  // Optional conditional `where` guard (compiled with RBAC field checks)
+  const hasCondition = Boolean(options?.where && Object.keys(options.where).length > 0);
+  let conditionWhereForUpdate: { sql: string; bindings: unknown[] } = { sql: "", bindings: [] };
+  if (hasCondition && options?.where) {
+    const preCheckCond = await compileUserFilterWithRbac(
+      db,
+      schema,
+      collection,
+      options.where,
+      perm.fields,
+      ctx,
+      "t0"
+    );
+    if (preCheckCond.sql) {
+      const condCheckSql = policyWhere.sql
+        ? `SELECT 1 AS ok FROM ${quoteIdent(collection.collection)} AS "t0" WHERE "t0".${quoteIdent(pkName)} = ? AND (${policyWhere.sql}) AND (${preCheckCond.sql})`
+        : `SELECT 1 AS ok FROM ${quoteIdent(collection.collection)} AS "t0" WHERE "t0".${quoteIdent(pkName)} = ? AND (${preCheckCond.sql})`;
+      const condOk = await db
+        .prepare(condCheckSql)
+        .bind(pkValue, ...policyWhere.bindings, ...preCheckCond.bindings)
+        .first<{ ok: number }>();
+      if (!condOk) {
+        throw new HttpError(
+          409,
+          "CONDITION_FAILED",
+          `Conditional where guard failed for item "${String(pkValue)}" in "${collection.collection}".`
+        );
+      }
+      // Re-compile with table name alias for the actual UPDATE statement
+      conditionWhereForUpdate = await compileUserFilterWithRbac(
+        db,
+        schema,
+        collection,
+        options.where,
+        perm.fields,
+        ctx,
+        collection.collection
+      );
+    }
+  }
+
   const scalarBody: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(rawBody)) {
     const field = collection.fields.find((f) => f.name === key);
@@ -1155,6 +1205,55 @@ export async function prepareScalarUpdateWithRbac(
     scalarBody[key] = val;
   }
 
+  const incrementEntries: Array<{ field: FieldMeta; delta: number }> = [];
+  if (options?.increment) {
+    for (const [key, delta] of Object.entries(options.increment)) {
+      const field = collection.fields.find((f) => f.name === key);
+      if (!field) {
+        throw new HttpError(
+          400,
+          "INVALID_FIELD",
+          `Increment field "${key}" does not exist on collection "${collection.collection}".`
+        );
+      }
+      if (field.isPrimaryKey) {
+        throw new HttpError(400, "INVALID_FIELD", `Cannot increment primary key "${key}".`);
+      }
+      if (!allowedSet.has(key)) {
+        throw new HttpError(403, "FORBIDDEN", `You do not have permission to increment field "${key}".`);
+      }
+      if (field.dataType !== "integer" && field.dataType !== "float") {
+        throw new HttpError(
+          400,
+          "INVALID_FIELD",
+          `Field "${key}" on "${collection.collection}" is not numeric and cannot be incremented.`
+        );
+      }
+      if (typeof delta !== "number" || !Number.isFinite(delta)) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Increment delta for "${key}" must be a finite number.`
+        );
+      }
+      if (field.dataType === "integer" && !Number.isInteger(delta)) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Increment delta for integer field "${key}" must be an integer.`
+        );
+      }
+      if (Object.prototype.hasOwnProperty.call(scalarBody, key)) {
+        throw new HttpError(
+          400,
+          "FAILED_VALIDATION",
+          `Field "${key}" cannot appear in both "data" and "increment".`
+        );
+      }
+      incrementEntries.push({ field, delta });
+    }
+  }
+
   if (perm.presets) {
     const resolvedPresets = resolveDynamicValue(perm.presets, ctx) as Record<string, unknown>;
     for (const [k, v] of Object.entries(resolvedPresets)) {
@@ -1164,7 +1263,12 @@ export async function prepareScalarUpdateWithRbac(
     }
   }
 
-  const mergedForValidation = { ...existingRow, ...scalarBody };
+  const projectedIncrements: Record<string, number> = {};
+  for (const { field, delta } of incrementEntries) {
+    projectedIncrements[field.name] = Number(existingRow[field.name] ?? 0) + delta;
+  }
+
+  const mergedForValidation = { ...existingRow, ...scalarBody, ...projectedIncrements };
   if (perm.validation && !evaluateFilterRule(perm.validation, mergedForValidation, ctx)) {
     throw new HttpError(
       400,
@@ -1188,8 +1292,13 @@ export async function prepareScalarUpdateWithRbac(
     values.push(coerced);
   }
 
+  for (const { field, delta } of incrementEntries) {
+    assignments.push(`${quoteIdent(field.name)} = COALESCE(${quoteIdent(field.name)}, 0) + ?`);
+    values.push(delta);
+  }
+
   if (assignments.length === 0) {
-    throw new HttpError(400, "INVALID_PAYLOAD", "No updatable fields provided.");
+    throw new HttpError(400, "INVALID_PAYLOAD", "No updatable fields or increments provided.");
   }
 
   const hasUpdatedAt =
@@ -1199,14 +1308,26 @@ export async function prepareScalarUpdateWithRbac(
   }
 
   const updateWhere = compileFilter(schema, collection, effectiveFilter, ctx, collection.collection);
-  const whereClause = updateWhere.sql
-    ? `${quoteIdent(pkName)} = ? AND (${updateWhere.sql})`
-    : `${quoteIdent(pkName)} = ?`;
-  const sql = `UPDATE ${quoteIdent(collection.collection)} SET ${assignments.join(", ")} WHERE ${whereClause} RETURNING *`;
+  const whereParts = [`${quoteIdent(pkName)} = ?`];
+  const whereBindings: unknown[] = [pkValue];
+  if (updateWhere.sql) {
+    whereParts.push(`(${updateWhere.sql})`);
+    whereBindings.push(...updateWhere.bindings);
+  }
+  if (conditionWhereForUpdate.sql) {
+    whereParts.push(`(${conditionWhereForUpdate.sql})`);
+    whereBindings.push(...conditionWhereForUpdate.bindings);
+  }
+
+  const sql = `UPDATE ${quoteIdent(collection.collection)} SET ${assignments.join(", ")} WHERE ${whereParts.join(" AND ")} RETURNING *`;
+  const writtenBody: Record<string, unknown> = { ...scalarBody };
+  for (const { field, delta } of incrementEntries) {
+    writtenBody[field.name] = { _increment: delta };
+  }
   return {
-    statement: db.prepare(sql).bind(...values, pkValue, ...updateWhere.bindings),
+    statement: db.prepare(sql).bind(...values, ...whereBindings),
     sql,
-    writtenBody: scalarBody,
+    writtenBody,
   };
 }
 

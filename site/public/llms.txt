@@ -5,7 +5,7 @@
 - Website: https://flatbase.dev
 - GitHub: https://github.com/musabramazan/flatbase
 - License: MIT (no commercial revenue cap)
-- Current Release: v1.3.0
+- Current Release: v1.4.0
 - Full LLM Reference: https://flatbase.dev/llms-full.txt
 
 ## Why Developers Choose Flatbase

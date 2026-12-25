@@ -739,3 +739,229 @@ authRoutes.post("/password-reset/confirm", async (c) => {
 
   return c.json({ data: { ok: true } });
 });
+
+// ---------- SELF-SERVICE PASSWORD CHANGE ----------
+
+const changePasswordSchema = z.object({
+  current_password: z.string().min(1).max(128),
+  new_password: z.string().min(8).max(128),
+  revoke_other_sessions: z.boolean().optional(),
+});
+
+authRoutes.post("/change-password", requireAuth, async (c) => {
+  const user = c.get("user")!;
+  const body = await c.req.json().catch(() => null);
+  const parsed = changePasswordSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new HttpError(
+      400,
+      "FAILED_VALIDATION",
+      parsed.error.issues[0]?.message ?? "Current password and new password (min 8 chars) are required."
+    );
+  }
+
+  enforceRateLimit(c, {
+    namespace: "auth:change_password",
+    max: 10,
+    windowMs: 15 * 60_000,
+    keySuffix: user.id,
+  });
+
+  const userRow = await c.env.DB.prepare(
+    `SELECT id, password_hash FROM _cms_users WHERE id = ? AND status = 'active'`
+  )
+    .bind(user.id)
+    .first<{ id: string; password_hash: string }>();
+
+  if (!userRow) {
+    throw new HttpError(401, "INVALID_CREDENTIALS", "User account is inactive.");
+  }
+
+  const valid = await verifyPassword(parsed.data.current_password, userRow.password_hash);
+  if (!valid) {
+    throw new HttpError(401, "INVALID_CREDENTIALS", "Current password is incorrect.");
+  }
+
+  const nextHash = await hashPassword(parsed.data.new_password);
+  const stmts: D1PreparedStatement[] = [
+    c.env.DB.prepare(
+      `UPDATE _cms_users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`
+    ).bind(nextHash, user.id),
+  ];
+
+  if (parsed.data.revoke_other_sessions) {
+    const cookieToken = getRefreshCookie(c);
+    if (cookieToken) {
+      const keepHash = await sha256Hex(cookieToken);
+      stmts.push(
+        c.env.DB.prepare(`DELETE FROM _cms_sessions WHERE user_id = ? AND token_hash != ?`).bind(
+          user.id,
+          keepHash
+        )
+      );
+    } else {
+      stmts.push(c.env.DB.prepare(`DELETE FROM _cms_sessions WHERE user_id = ?`).bind(user.id));
+    }
+  }
+
+  await c.env.DB.batch(stmts);
+
+  await logActivity(c.env.DB, {
+    action: "update",
+    collection: "_cms_users",
+    item: user.id,
+    user,
+    comment: parsed.data.revoke_other_sessions
+      ? "Password changed (other sessions revoked)"
+      : "Password changed",
+  });
+
+  return c.json({ data: { ok: true } });
+});
+
+// ---------- EMAIL VERIFICATION (SINGLE-USE HASHED TOKENS) ----------
+
+const EMAIL_VERIFY_TTL_SECONDS = 24 * 60 * 60; // 24 hours
+
+const emailVerifyRequestSchema = z
+  .object({
+    email: z.string().trim().email().max(255).optional(),
+  })
+  .optional();
+
+const emailVerifyConfirmSchema = z.object({
+  token: z.string().trim().min(16).max(256),
+});
+
+authRoutes.post("/email-verify/request", async (c) => {
+  const rawBody = await c.req.json().catch(() => ({}));
+  const parsed = emailVerifyRequestSchema.safeParse(rawBody ?? {});
+  if (!parsed.success) {
+    throw new HttpError(400, "FAILED_VALIDATION", "Valid email is required.");
+  }
+
+  const caller = c.get("user");
+  const isAdminCaller = Boolean(caller?.admin_access);
+  const targetEmail = (parsed.data?.email ?? caller?.email ?? "").trim().toLowerCase();
+
+  if (!targetEmail) {
+    throw new HttpError(400, "FAILED_VALIDATION", "Email is required.");
+  }
+
+  enforceRateLimit(c, {
+    namespace: "auth:email_verify",
+    max: 5,
+    windowMs: 15 * 60_000,
+    keySuffix: targetEmail,
+  });
+
+  // Non-admin callers may only request verification for their own email (or anonymously without leaking existence)
+  if (caller && !isAdminCaller && caller.email.toLowerCase() !== targetEmail) {
+    throw new HttpError(
+      403,
+      "FORBIDDEN",
+      "You can only request email verification for your own account."
+    );
+  }
+
+  const userRow = await c.env.DB.prepare(
+    `SELECT id, email, status, tenant_id FROM _cms_users WHERE lower(email) = ?`
+  )
+    .bind(targetEmail)
+    .first<{ id: string; email: string; status: string; tenant_id?: string | null }>();
+
+  if (!userRow || userRow.status !== "active") {
+    return c.json({ data: { ok: true } });
+  }
+
+  if (caller?.scoped_tenant && (!caller.tenant_id || userRow.tenant_id !== caller.tenant_id)) {
+    throw new HttpError(
+      403,
+      "FORBIDDEN",
+      "Scoped tenant keys can only request email verification for users in their own tenant."
+    );
+  }
+
+  const rawToken = generateSecureToken(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const verifyId = crypto.randomUUID();
+  const expiresAtIso = new Date(Date.now() + EMAIL_VERIFY_TTL_SECONDS * 1000).toISOString();
+
+  await c.env.DB.prepare(
+    `INSERT INTO _cms_email_verifications (id, user_id, token_hash, expires_at)
+     VALUES (?, ?, ?, ?)`
+  )
+    .bind(verifyId, userRow.id, tokenHash, expiresAtIso)
+    .run();
+
+  await logActivity(c.env.DB, {
+    action: "update",
+    collection: "_cms_users",
+    item: userRow.id,
+    user: caller,
+    comment: "Email verification requested",
+  });
+
+  if (isAdminCaller) {
+    return c.json({
+      data: {
+        ok: true,
+        verification_token: rawToken,
+        expires_at: expiresAtIso,
+      },
+    });
+  }
+
+  return c.json({ data: { ok: true } });
+});
+
+authRoutes.post("/email-verify/confirm", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = emailVerifyConfirmSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new HttpError(
+      400,
+      "FAILED_VALIDATION",
+      parsed.error.issues[0]?.message ?? "Valid verification token is required."
+    );
+  }
+
+  enforceRateLimit(c, {
+    namespace: "auth:email_verify_confirm",
+    max: 10,
+    windowMs: 15 * 60_000,
+  });
+
+  const tokenHash = await sha256Hex(parsed.data.token);
+  const row = await c.env.DB.prepare(
+    `SELECT id, user_id, expires_at
+     FROM _cms_email_verifications
+     WHERE token_hash = ?`
+  )
+    .bind(tokenHash)
+    .first<{ id: string; user_id: string; expires_at: string }>();
+
+  if (!row || new Date(row.expires_at).getTime() <= Date.now()) {
+    throw new HttpError(400, "INVALID_TOKEN", "Email verification token is invalid or expired.");
+  }
+
+  const verifiedAtIso = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE _cms_users
+       SET email_verified_at = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    ).bind(verifiedAtIso, row.user_id),
+    c.env.DB.prepare(`DELETE FROM _cms_email_verifications WHERE user_id = ?`).bind(row.user_id),
+  ]);
+
+  await logActivity(c.env.DB, {
+    action: "update",
+    collection: "_cms_users",
+    item: row.user_id,
+    user: null,
+    comment: "Email verified",
+  });
+
+  return c.json({ data: { ok: true, email_verified_at: verifiedAtIso } });
+});

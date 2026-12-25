@@ -43,7 +43,7 @@ useHead({
         name: "Flatbase",
         applicationCategory: "DeveloperApplication",
         operatingSystem: "Cloudflare Workers",
-        softwareVersion: "1.3.0",
+        softwareVersion: "1.4.0",
         license: "https://opensource.org/licenses/MIT",
         url: SITE_URL,
         codeRepository: "https://github.com/musabramazan/flatbase",
@@ -194,7 +194,7 @@ const securityFeatures = [
           class="inline-flex items-center gap-2 rounded-full bg-elevated px-3.5 py-1.5 font-mono text-xs text-muted"
         >
           <span class="size-1.5 rounded-full bg-primary" />
-          <span>v1.3.0 · Cloudflare Workers · D1 · R2 · Durable Objects</span>
+          <span>v1.4.0 · Cloudflare Workers · D1 · R2 · Durable Objects</span>
         </div>
       </template>
 

@@ -378,10 +378,27 @@ export async function introspectSchema(
     const fkFieldSet = new Set(tableRelations.map((r) => r.manyField));
 
     const fields: FieldMeta[] = columns.map((col, idx) => {
-      const choices = checkChoices.get(col.name);
       const isPrimaryKey = col.pk > 0;
       const isAutoIncrement = isPrimaryKey && hasAutoIncrement(obj.sql, col.name);
       const fieldOverride = fieldMetaMap.get(`${obj.name}.${col.name}`);
+      const parsedOptions = parseJsonObject(fieldOverride?.options ?? null);
+      let metaChoices: FieldChoice[] | undefined;
+      if (parsedOptions && Array.isArray(parsedOptions.choices) && parsedOptions.choices.length > 0) {
+        metaChoices = parsedOptions.choices
+          .map((item): FieldChoice | null => {
+            if (typeof item === "string") return { text: item, value: item };
+            if (item && typeof item === "object" && "value" in item) {
+              const v = String((item as { value: unknown }).value);
+              const t = "text" in item && typeof (item as { text: unknown }).text === "string"
+                ? (item as { text: string }).text
+                : v;
+              return { text: t, value: v };
+            }
+            return null;
+          })
+          .filter((x): x is FieldChoice => x !== null);
+      }
+      const choices = metaChoices && metaChoices.length > 0 ? metaChoices : checkChoices.get(col.name);
       let dataType = inferDataType(col.name, col.type || "", choices);
       if (fieldOverride?.interface === "json") {
         dataType = "json";
@@ -402,8 +419,7 @@ export async function introspectSchema(
       };
 
       const isSystemTimestamp = col.name === "created_at" || col.name === "updated_at";
-      const options = parseJsonObject(fieldOverride?.options ?? null) ??
-        (choices ? { choices } : null);
+      const options = parsedOptions ?? (choices ? { choices } : null);
 
       return {
         ...colSchema,

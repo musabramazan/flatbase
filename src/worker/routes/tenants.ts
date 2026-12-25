@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { CmsTenant } from "@shared/types";
 import { logActivity } from "../lib/activity";
-import { HttpError } from "../lib/db";
+import { hashPassword } from "../lib/crypto";
+import { HttpError, mapSqliteError } from "../lib/db";
 import { getSchema, quoteIdent } from "../lib/schema";
 import { collectionHasTenantColumn } from "../lib/tenants";
 import { requireAdmin, type AppVariables } from "../middleware/auth";
@@ -36,6 +37,18 @@ const createTenantSchema = z.object({
 });
 
 const updateTenantSchema = createTenantSchema.partial();
+
+const provisionTenantSchema = z.object({
+  tenant: createTenantSchema,
+  owner: z.object({
+    email: z.string().trim().email().max(255),
+    password: z.string().min(8).max(128),
+    first_name: z.string().trim().max(100).nullable().optional(),
+    last_name: z.string().trim().max(100).nullable().optional(),
+    role_id: z.string().trim().min(1).optional(),
+    status: z.enum(["active", "suspended", "invited"]).default("active"),
+  }),
+});
 
 function safeJson(raw: string | null | undefined): Record<string, unknown> {
   if (!raw) return {};
@@ -138,6 +151,131 @@ tenantRoutes.get("/:id/usage", async (c) => {
       collections,
     },
   });
+});
+
+/**
+ * POST /api/tenants/provision — Atomically create a tenant and its initial owner user
+ * in a single D1 DB.batch() transaction so no orphan tenants are left behind on failure.
+ */
+tenantRoutes.post("/provision", async (c) => {
+  if (c.get("user")?.scoped_tenant) {
+    throw new HttpError(403, "FORBIDDEN", "Tenant-scoped keys cannot provision new tenants.");
+  }
+  const body = await c.req.json().catch(() => null);
+  const parsed = provisionTenantSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new HttpError(
+      400,
+      "FAILED_VALIDATION",
+      parsed.error.issues[0]?.message ?? "Invalid tenant provisioning payload."
+    );
+  }
+
+  const { tenant: tenantInput, owner: ownerInput } = parsed.data;
+  const email = ownerInput.email.toLowerCase();
+
+  // Resolve target role (default to first non-admin role, or fall back to caller-supplied role_id)
+  let roleId = ownerInput.role_id ?? null;
+  if (roleId) {
+    const roleRow = await c.env.DB.prepare(`SELECT id FROM _cms_roles WHERE id = ?`)
+      .bind(roleId)
+      .first<{ id: string }>();
+    if (!roleRow) {
+      throw new HttpError(400, "INVALID_ROLE", `Role "${roleId}" does not exist.`);
+    }
+  } else {
+    const defaultRole = await c.env.DB.prepare(
+      `SELECT id FROM _cms_roles ORDER BY admin_access ASC, created_at ASC LIMIT 1`
+    ).first<{ id: string }>();
+    if (!defaultRole) {
+      throw new HttpError(400, "INVALID_ROLE", "No roles exist to assign to the tenant owner.");
+    }
+    roleId = defaultRole.id;
+  }
+
+  // Pre-flight uniqueness checks for clean 409 errors before hashing
+  const [dupTenant, dupUser] = await Promise.all([
+    c.env.DB.prepare(`SELECT id FROM _cms_tenants WHERE slug = ?`)
+      .bind(tenantInput.slug)
+      .first<{ id: string }>(),
+    c.env.DB.prepare(`SELECT id FROM _cms_users WHERE lower(email) = ?`)
+      .bind(email)
+      .first<{ id: string }>(),
+  ]);
+  if (dupTenant) {
+    throw new HttpError(409, "TENANT_EXISTS", `Tenant slug "${tenantInput.slug}" already exists.`);
+  }
+  if (dupUser) {
+    throw new HttpError(409, "USER_EXISTS", `User with email "${email}" already exists.`);
+  }
+
+  const tenantId = crypto.randomUUID();
+  const ownerId = crypto.randomUUID();
+  const passwordHash = await hashPassword(ownerInput.password);
+
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO _cms_tenants (id, slug, name, status, quotas, metadata)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(
+        tenantId,
+        tenantInput.slug,
+        tenantInput.name,
+        tenantInput.status,
+        JSON.stringify(tenantInput.quotas),
+        JSON.stringify(tenantInput.metadata)
+      ),
+      c.env.DB.prepare(
+        `INSERT INTO _cms_users (id, email, password_hash, first_name, last_name, role_id, status, tenant_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        ownerId,
+        email,
+        passwordHash,
+        ownerInput.first_name ?? null,
+        ownerInput.last_name ?? null,
+        roleId,
+        ownerInput.status,
+        tenantId
+      ),
+    ]);
+  } catch (err) {
+    const mapped = mapSqliteError(err);
+    if (mapped) throw mapped;
+    throw err;
+  }
+
+  const [createdTenant, createdOwner] = await Promise.all([
+    c.env.DB.prepare(`SELECT * FROM _cms_tenants WHERE id = ?`)
+      .bind(tenantId)
+      .first<RawTenantRow>(),
+    c.env.DB.prepare(
+      `SELECT id, email, first_name, last_name, role_id, status, tenant_id, created_at, updated_at
+       FROM _cms_users WHERE id = ?`
+    )
+      .bind(ownerId)
+      .first<Record<string, unknown>>(),
+  ]);
+
+  await logActivity(c.env.DB, {
+    action: "create",
+    collection: "_cms_tenants",
+    item: tenantId,
+    user: c.get("user"),
+    comment: `Provisioned tenant "${tenantInput.slug}" with owner "${email}"`,
+    payload: { slug: tenantInput.slug, owner_id: ownerId, owner_email: email },
+  });
+
+  return c.json(
+    {
+      data: {
+        tenant: createdTenant ? serializeTenant(createdTenant) : null,
+        owner: createdOwner ?? null,
+      },
+    },
+    201
+  );
 });
 
 tenantRoutes.post("/", async (c) => {

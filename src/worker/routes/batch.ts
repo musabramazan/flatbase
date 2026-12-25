@@ -48,7 +48,9 @@ const batchWriteOpSchema = z.discriminatedUnion("op", [
     op: z.literal("update"),
     collection: z.string().trim().min(1).max(64),
     id: z.union([z.string().min(1), z.number().int()]),
-    data: z.record(z.string(), z.unknown()),
+    data: z.record(z.string(), z.unknown()).optional(),
+    increment: z.record(z.string(), z.number().finite()).optional(),
+    where: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({
     op: z.literal("delete"),
@@ -167,6 +169,7 @@ batchRoutes.post("/batch", async (c) => {
     collection: CollectionSchema;
     id?: string | number;
     writtenBody?: Record<string, unknown>;
+    hasWhere?: boolean;
   }> = [];
 
   for (const op of ops) {
@@ -185,16 +188,27 @@ batchRoutes.post("/batch", async (c) => {
       metaList.push({ op: "create", collection, writtenBody: prepared.writtenBody });
     } else if (op.op === "update") {
       const pkVal = coercePkParam(collection, op.id);
+      const hasWhere = Boolean(op.where && Object.keys(op.where).length > 0);
       const prepared = await prepareScalarUpdateWithRbac(
         c.env.DB,
         schema,
         collection,
         pkVal,
-        op.data,
-        ctx
+        op.data ?? {},
+        ctx,
+        {
+          increment: op.increment,
+          where: op.where as FilterRule | undefined,
+        }
       );
       preparedStmts.push(prepared.statement);
-      metaList.push({ op: "update", collection, id: pkVal, writtenBody: prepared.writtenBody });
+      metaList.push({
+        op: "update",
+        collection,
+        id: pkVal,
+        writtenBody: prepared.writtenBody,
+        hasWhere,
+      });
     } else {
       const pkVal = coercePkParam(collection, op.id);
       const stmt = await prepareDeleteWithRbac(c.env.DB, schema, collection, pkVal, ctx);
@@ -254,6 +268,13 @@ batchRoutes.post("/batch", async (c) => {
 
     const rawRow = (res?.results?.[0] ?? null) as Record<string, unknown> | null;
     if (!rawRow) {
+      if (meta.op === "update" && meta.hasWhere) {
+        throw new HttpError(
+          409,
+          "CONDITION_FAILED",
+          `Conditional where guard failed for item "${String(meta.id)}" in "${meta.collection.collection}".`
+        );
+      }
       throw new HttpError(500, "INTERNAL_SERVER_ERROR", `Batch ${meta.op} did not return a record.`);
     }
 

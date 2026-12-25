@@ -90,8 +90,20 @@ export function coerceFieldValue(field: FieldMeta, raw: unknown): unknown {
       }
       return JSON.stringify(raw);
     }
-    default:
-      return typeof raw === "object" ? JSON.stringify(raw) : raw;
+    default: {
+      const coerced = typeof raw === "object" ? JSON.stringify(raw) : raw;
+      if (field.choices && field.choices.length > 0) {
+        const allowed = field.choices.map((c) => c.value);
+        if (!allowed.includes(String(coerced))) {
+          throw new HttpError(
+            400,
+            "FAILED_VALIDATION",
+            `Field "${field.name}" must be one of: ${allowed.join(", ")}.`
+          );
+        }
+      }
+      return coerced;
+    }
   }
 }
 

@@ -115,7 +115,7 @@ const searchTerm = ref("");
         <div class="flex items-center gap-2.5">
           <YunusLogo />
           <span class="rounded-full bg-accented px-2 py-0.5 font-mono text-[11px] font-medium text-muted">
-            v1.3.0
+            v1.4.0
           </span>
         </div>
       </template>

@@ -109,7 +109,10 @@ export function generateTypedClientSdk(schema: SchemaSnapshot): string {
 }
 
 export interface FlatbaseClientOptions {
-  baseUrl: string;
+  /** Base URL of your Flatbase Worker. Optional when using a Cloudflare Service Binding (binding). */
+  baseUrl?: string;
+  /** Cloudflare Workers Service Binding (e.g. env.FLATBASE) for zero-egress same-account calls. */
+  binding?: { fetch: typeof fetch };
   /** User JWT or static secret API key (sent as Authorization: Bearer <token>). */
   token?: string;
   /** Publishable API key (sent as X-Flatbase-Key: <key>). */
@@ -163,9 +166,29 @@ export interface FlatbaseListMeta {
   offset: number;
 }
 
+export interface FlatbaseAggregateQuery<T = Record<string, unknown>> {
+  count?: string;
+  sum?: string;
+  avg?: string;
+  min?: string;
+  max?: string;
+  groupBy?: string;
+  filter?: FlatbaseFilter<T>;
+  search?: string;
+}
+
 export type FlatbaseBatchOperation =
   | { op: "create"; collection: CollectionName; data: Record<string, unknown> }
-  | { op: "update"; collection: CollectionName; id: string | number; data: Record<string, unknown> }
+  | {
+      op: "update";
+      collection: CollectionName;
+      id: string | number;
+      data?: Record<string, unknown>;
+      /** Atomic numeric increments: compiles to \`col = COALESCE(col, 0) + delta\`. */
+      increment?: Record<string, number>;
+      /** Conditional compare-and-swap filter; fails with 409 CONDITION_FAILED if 0 rows match. */
+      where?: Record<string, unknown>;
+    }
   | { op: "delete"; collection: CollectionName; id: string | number };
 
 export interface FlatbaseBatchQuery {
@@ -181,8 +204,10 @@ export interface FlatbaseBatchQuery {
 }
 
 export function createFlatbaseClient(options: FlatbaseClientOptions) {
-  const baseUrl = options.baseUrl.replace(/\\/+$/, "");
-  const fetcher = options.fetch ?? fetch;
+  const baseUrl = (options.baseUrl ?? "https://flatbase.internal").replace(/\\/+$/, "");
+  const fetcher: typeof fetch = options.binding
+    ? options.binding.fetch.bind(options.binding)
+    : options.fetch ?? fetch;
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
@@ -258,6 +283,40 @@ export function createFlatbaseClient(options: FlatbaseClientOptions) {
           { method: "POST", body: JSON.stringify({ token, password }) }
         );
       },
+      changePassword(currentPassword: string, newPassword: string, revokeOtherSessions = false) {
+        return request<{ data: { ok: boolean } }>(
+          "/api/auth/change-password",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              current_password: currentPassword,
+              new_password: newPassword,
+              revoke_other_sessions: revokeOtherSessions,
+            }),
+          }
+        );
+      },
+      requestEmailVerification(email?: string) {
+        return request<{ data: { ok: boolean; verification_token?: string; expires_at?: string } }>(
+          "/api/auth/email-verify/request",
+          { method: "POST", body: JSON.stringify(email ? { email } : {}) }
+        );
+      },
+      confirmEmailVerification(token: string) {
+        return request<{ data: { ok: boolean; email_verified_at: string } }>(
+          "/api/auth/email-verify/confirm",
+          { method: "POST", body: JSON.stringify({ token }) }
+        );
+      },
+    },
+
+    users: {
+      delete(userId: string) {
+        return request<{ data: { id: string; deleted: boolean } }>(
+          \`/api/users/\${encodeURIComponent(userId)}\`,
+          { method: "DELETE" }
+        );
+      },
     },
 
     tenants: {
@@ -268,6 +327,21 @@ export function createFlatbaseClient(options: FlatbaseClientOptions) {
         return request<{ data: { id: string; slug: string; name: string; status: "active" | "suspended" } }>(
           "/api/tenants",
           { method: "POST", body: JSON.stringify(payload) }
+        );
+      },
+      provision(payload: {
+        tenant: { name: string; slug: string; status?: "active" | "suspended"; quotas?: Record<string, unknown>; metadata?: Record<string, unknown> };
+        owner: { email: string; password: string; first_name?: string; last_name?: string; role_id?: string };
+      }) {
+        return request<{ data: { tenant: { id: string; slug: string; name: string; status: "active" | "suspended" }; owner: { id: string; email: string; role_id: string; tenant_id: string } } }>(
+          "/api/tenants/provision",
+          { method: "POST", body: JSON.stringify(payload) }
+        );
+      },
+      delete(tenantIdOrSlug: string) {
+        return request<{ data: { id: string; deleted: boolean } }>(
+          \`/api/tenants/\${encodeURIComponent(tenantIdOrSlug)}\`,
+          { method: "DELETE" }
         );
       },
       usage(tenantIdOrSlug: string) {
@@ -370,10 +444,31 @@ export function createFlatbaseClient(options: FlatbaseClientOptions) {
             method: "DELETE",
           });
         },
+
+        aggregate(query: FlatbaseAggregateQuery<FlatbaseSchema[K]>) {
+          const params = new URLSearchParams();
+          if (query.count) params.set("aggregate[count]", query.count);
+          if (query.sum) params.set("aggregate[sum]", query.sum);
+          if (query.avg) params.set("aggregate[avg]", query.avg);
+          if (query.min) params.set("aggregate[min]", query.min);
+          if (query.max) params.set("aggregate[max]", query.max);
+          if (query.groupBy) params.set("groupBy", query.groupBy);
+          if (query.filter) params.set("filter", JSON.stringify(query.filter));
+          if (query.search) params.set("search", query.search);
+          const qs = params.toString();
+          return request<{ data: Array<Record<string, unknown>> }>(
+            qs ? \`/api/items/\${col}?\${qs}\` : \`/api/items/\${col}\`
+          );
+        },
       };
     },
 
     files: {
+      get(fileId: string) {
+        return request<{ data: { id: string; url: string; filename_download: string; type: string; filesize: number; visibility: "public" | "private"; duration_sec?: number | null; width?: number | null; height?: number | null; fps?: number | null; poster_file_id?: string | null } }>(
+          \`/api/files/\${encodeURIComponent(fileId)}\`
+        );
+      },
       list(query?: {
         limit?: number;
         offset?: number;

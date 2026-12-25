@@ -253,10 +253,8 @@ export function buildColumnDefSql(col: RebuildColumnSpec): string {
     parts.push(`DEFAULT ${normalizeDefaultSqlForDdl(col.rawDefaultSql)}`);
   }
 
-  if (col.choices && col.choices.length > 0) {
-    const list = col.choices.map((c) => escapeSqlString(c)).join(", ");
-    parts.push(`CHECK (${quoteIdent(col.name)} IN (${list}))`);
-  }
+  // Enum choices are enforced in Flatbase's API validation layer (_cms_fields.options.choices)
+  // rather than immutable SQLite CHECK constraints so enums can evolve without table rebuilds.
 
   if (col.foreignKey) {
     parts.push(
@@ -338,6 +336,7 @@ async function upsertFieldMeta(
     hidden?: boolean;
     required?: boolean;
     validation?: FieldValidation | null;
+    options?: Record<string, unknown> | null;
   }
 ): Promise<void> {
   if (
@@ -347,7 +346,8 @@ async function upsertFieldMeta(
     meta.readonly === undefined &&
     meta.hidden === undefined &&
     meta.required === undefined &&
-    meta.validation === undefined
+    meta.validation === undefined &&
+    meta.options === undefined
   ) {
     return;
   }
@@ -360,6 +360,7 @@ async function upsertFieldMeta(
       interface: string | null;
       display: string | null;
       note: string | null;
+      options: string | null;
       readonly: number;
       hidden: number;
       required: number;
@@ -370,6 +371,12 @@ async function upsertFieldMeta(
   const nextInterface = meta.interface !== undefined ? meta.interface : existing?.interface ?? null;
   const nextDisplay = meta.display !== undefined ? meta.display : existing?.display ?? null;
   const nextNote = meta.note !== undefined ? meta.note : existing?.note ?? null;
+  const nextOptions =
+    meta.options !== undefined
+      ? meta.options === null
+        ? null
+        : JSON.stringify(meta.options)
+      : existing?.options ?? null;
   const nextReadonly =
     meta.readonly !== undefined ? (meta.readonly ? 1 : 0) : existing?.readonly ?? 0;
   const nextHidden = meta.hidden !== undefined ? (meta.hidden ? 1 : 0) : existing?.hidden ?? 0;
@@ -389,37 +396,37 @@ async function upsertFieldMeta(
       await db
         .prepare(
           `UPDATE _cms_fields
-           SET interface = ?, display = ?, note = ?, readonly = ?, hidden = ?, required = ?, validation = ?
+           SET interface = ?, display = ?, note = ?, options = ?, readonly = ?, hidden = ?, required = ?, validation = ?
            WHERE id = ?`
         )
-        .bind(nextInterface, nextDisplay, nextNote, nextReadonly, nextHidden, nextRequired, nextValidation, id)
+        .bind(nextInterface, nextDisplay, nextNote, nextOptions, nextReadonly, nextHidden, nextRequired, nextValidation, id)
         .run();
     } else {
       await db
         .prepare(
           `UPDATE _cms_fields
-           SET interface = ?, display = ?, note = ?, readonly = ?, hidden = ?, required = ?
+           SET interface = ?, display = ?, note = ?, options = ?, readonly = ?, hidden = ?, required = ?
            WHERE id = ?`
         )
-        .bind(nextInterface, nextDisplay, nextNote, nextReadonly, nextHidden, nextRequired, id)
+        .bind(nextInterface, nextDisplay, nextNote, nextOptions, nextReadonly, nextHidden, nextRequired, id)
         .run();
     }
   } else {
     if (fieldsValidation) {
       await db
         .prepare(
-          `INSERT INTO _cms_fields (id, collection, field, interface, display, note, readonly, hidden, required, validation)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO _cms_fields (id, collection, field, interface, display, note, options, readonly, hidden, required, validation)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .bind(id, collection, field, nextInterface, nextDisplay, nextNote, nextReadonly, nextHidden, nextRequired, nextValidation)
+        .bind(id, collection, field, nextInterface, nextDisplay, nextNote, nextOptions, nextReadonly, nextHidden, nextRequired, nextValidation)
         .run();
     } else {
       await db
         .prepare(
-          `INSERT INTO _cms_fields (id, collection, field, interface, display, note, readonly, hidden, required)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO _cms_fields (id, collection, field, interface, display, note, options, readonly, hidden, required)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .bind(id, collection, field, nextInterface, nextDisplay, nextNote, nextReadonly, nextHidden, nextRequired)
+        .bind(id, collection, field, nextInterface, nextDisplay, nextNote, nextOptions, nextReadonly, nextHidden, nextRequired)
         .run();
     }
   }
@@ -608,18 +615,38 @@ export async function createCollection(
         .run();
     }
 
+    if (input.includeStatus && !(input.fields ?? []).some((f) => f.field.trim() === "status")) {
+      await upsertFieldMeta(db, name, "status", {
+        interface: "select-dropdown",
+        options: {
+          choices: [
+            { text: "Draft", value: "draft" },
+            { text: "Published", value: "published" },
+            { text: "Archived", value: "archived" },
+          ],
+        },
+      });
+    }
+
     for (const field of input.fields ?? []) {
       const normalizedType = normalizeSqlType(field.sqlType);
       const effectiveInterface =
         field.interface !== undefined
           ? field.interface
-          : normalizedType === "BOOLEAN"
-            ? "boolean"
-            : undefined;
+          : field.choices && field.choices.length > 0
+            ? "select-dropdown"
+            : normalizedType === "BOOLEAN"
+              ? "boolean"
+              : undefined;
+      const effectiveOptions =
+        field.choices && field.choices.length > 0
+          ? { choices: field.choices.map((v) => ({ text: v, value: v })) }
+          : undefined;
       await upsertFieldMeta(db, name, field.field.trim(), {
         interface: effectiveInterface,
         display: field.display,
         note: field.note,
+        options: effectiveOptions,
         readonly: field.readonly,
         hidden: field.hidden,
         required: field.required,
@@ -809,9 +836,10 @@ export async function addField(
   }
 
   await upsertFieldMeta(db, collectionName, fieldName, {
-    interface: input.interface,
+    interface: input.interface ?? (choices ? "select-dropdown" : undefined),
     display: input.display,
     note: input.note,
+    options: choices ? { choices: choices.map((v) => ({ text: v, value: v })) } : undefined,
     readonly: input.readonly,
     hidden: input.hidden,
     required: input.required,
@@ -861,7 +889,6 @@ export async function updateField(
     input.nullable !== undefined ||
     input.defaultValue !== undefined ||
     input.isUnique !== undefined ||
-    input.choices !== undefined ||
     input.foreignKey !== undefined ||
     remapEntries.length > 0;
 
@@ -946,10 +973,22 @@ export async function updateField(
     }
   }
 
+  const nextChoicesOptions =
+    input.choices !== undefined
+      ? input.choices && input.choices.length > 0
+        ? { choices: input.choices.map((v) => ({ text: v, value: v })) }
+        : null
+      : undefined;
+
   await upsertFieldMeta(db, collectionName, targetName, {
-    interface: input.interface,
+    interface:
+      input.interface ??
+      (input.choices && input.choices.length > 0 && existingField.interface === "input"
+        ? "select-dropdown"
+        : undefined),
     display: input.display,
     note: input.note,
+    options: nextChoicesOptions,
     readonly: input.readonly,
     hidden: input.hidden,
     required: input.required,

@@ -274,6 +274,42 @@ const SYSTEM_MIGRATIONS: SystemMigrationDef[] = [
         .run();
     },
   },
+  {
+    name: "0005_email_verification.sql",
+    description:
+      "Adds email_verified_at column on _cms_users and _cms_email_verifications table for single-use email verification tokens.",
+    isApplied: async (db) => {
+      const [userCols, hasVerifyTable] = await Promise.all([
+        getTableColumns(db, "_cms_users"),
+        tableExists(db, "_cms_email_verifications"),
+      ]);
+      return hasVerifyTable && userCols.has("email_verified_at");
+    },
+    apply: async (db) => {
+      await addColumnIfMissing(
+        db,
+        "_cms_users",
+        "email_verified_at",
+        `ALTER TABLE _cms_users ADD COLUMN email_verified_at TEXT`
+      );
+      await db
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS _cms_email_verifications (
+             id TEXT PRIMARY KEY,
+             user_id TEXT NOT NULL REFERENCES _cms_users(id) ON DELETE CASCADE,
+             token_hash TEXT NOT NULL UNIQUE,
+             expires_at TEXT NOT NULL,
+             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+           )`
+        )
+        .run();
+      await db
+        .prepare(
+          `CREATE INDEX IF NOT EXISTS idx_cms_email_verifications_user ON _cms_email_verifications(user_id)`
+        )
+        .run();
+    },
+  },
 ];
 
 export interface SystemMigrationStatus {
