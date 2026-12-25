@@ -66,7 +66,7 @@ const footerColumns: FooterColumn[] = [
       { label: "Built-in MCP Server", to: "/docs/ai-and-mcp/mcp-server" },
       {
         label: "GitHub Repository",
-        to: "https://github.com/musabramazan/yunus",
+        to: "https://github.com/musabramazan/flatbase",
         target: "_blank",
       },
     ],
@@ -103,7 +103,7 @@ const searchTerm = ref("");
           icon="i-simple-icons-github"
           color="neutral"
           variant="ghost"
-          to="https://github.com/musabramazan/yunus"
+          to="https://github.com/musabramazan/flatbase"
           target="_blank"
           aria-label="Flatbase on GitHub"
         />
@@ -113,7 +113,7 @@ const searchTerm = ref("");
           variant="solid"
           size="sm"
           trailing-icon="i-lucide-arrow-up-right"
-          to="https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/yunus"
+          to="https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase"
           target="_blank"
           class="hidden rounded-lg md:inline-flex"
         />
@@ -158,7 +158,7 @@ const searchTerm = ref("");
           icon="i-simple-icons-github"
           color="neutral"
           variant="ghost"
-          to="https://github.com/musabramazan/yunus"
+          to="https://github.com/musabramazan/flatbase"
           target="_blank"
           aria-label="GitHub"
         />

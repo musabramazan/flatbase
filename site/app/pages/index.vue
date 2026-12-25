@@ -6,8 +6,8 @@ useSeoMeta({
 });
 
 const DEPLOY_URL =
-  "https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/yunus";
-const REPO_URL = "https://github.com/musabramazan/yunus";
+  "https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase";
+const REPO_URL = "https://github.com/musabramazan/flatbase";
 
 const copiedCmd = ref(false);
 async function copyDeployCmd() {
