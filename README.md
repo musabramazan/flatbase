@@ -32,8 +32,9 @@ Flatbase runs directly on top of Cloudflare Workers, D1, R2, and Durable Objects
 | **Codegen & GitOps** | Auto-generated OpenAPI 3.1, zero-dependency TypeScript SDK (`/api/schema/sdk.ts`) with Cloudflare Service Binding (`binding`) support, portable JSON schema snapshots, and `schema:pull` / `schema:push` / `schema:sync` CLI |
 | **Auth, RBAC & Multi-Tenancy** | JWT + HttpOnly refresh rotation with BFF grace window, self-service password reset / change-password / email verification, visual RBAC rule builder, scoped & publishable (`X-Flatbase-Key`) API keys, opt-in `$CURRENT_TENANT` isolation, and atomic `POST /api/tenants/provision` |
 | **Storage & Realtime** | R2 media library with public/private visibility, signed URLs, 5 GB multipart uploads, HTTP Byte-Range (`206`) streaming, zero-buffer streaming ZIP archives (`/api/files/archive`), plus field-filtered Durable Objects WebSockets |
-| **Automations & Ops** | Event/cron/manual Flows with encrypted secrets, HMAC-SHA256 webhooks, D1 → R2 backups, activity audit log, and Instance Migrator (`/settings/migrate`) |
-| **Native MCP (`/api/mcp`)** | 25 scope-enforced JSON-RPC tools for querying data, running aggregations, generating SDKs, scaffolding schemas, managing RBAC/tenants/flows, and migrating instances |
+| **Visual Editing** | Optional `@flatbase/visual-editing` (~3 KB Shadow DOM overlay + host bridge), standalone Client Editor Mode (`/edit/:siteId`), read-only preview tokens over `postMessage`, Page Switcher, Quick Drawers, RTL/Locale switcher, and 1-click Publish |
+| **Automations & Ops** | Event/cron/manual Flows with `backup_d1` scheduled R2 snapshots + retention pruning, encrypted secrets, HMAC-SHA256 webhooks, D1 → R2 backups, activity audit log, and Instance Migrator (`/settings/migrate`) |
+| **Native MCP (`/api/mcp`)** | 27 scope-enforced JSON-RPC tools + `cmsify_site` MCP prompt (`prompts/list`, `prompts/get`) for querying data, scaffolding schemas, wiring visual editing, managing RBAC/tenants/flows, and migrating instances |
 
 ### Schema Studio, Visual ERD & SQL Console
 

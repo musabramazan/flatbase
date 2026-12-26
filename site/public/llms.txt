@@ -5,7 +5,7 @@
 - Website: https://flatbase.dev
 - GitHub: https://github.com/musabramazan/flatbase
 - License: MIT (no commercial revenue cap)
-- Current Release: v1.4.0
+- Current Release: v1.5.0
 - Full LLM Reference: https://flatbase.dev/llms-full.txt
 
 ## Why Developers Choose Flatbase
@@ -22,6 +22,7 @@
 - [Schema Studio & Live DDL](https://flatbase.dev/docs/data-and-studio/schema-and-ddl): Visual ERD, runtime DDL, SQL Console, and portable JSON snapshots.
 - [Relational REST API](https://flatbase.dev/docs/data-and-studio/rest-api): M2O/O2M/M2M hydration, filter AST, SQL aggregations, `/api/batch`, and `ETag` optimistic concurrency.
 - [Typed SDK & OpenAPI](https://flatbase.dev/docs/data-and-studio/sdk-and-openapi): Auto-generated zero-dependency TypeScript SDK (`/api/schema/sdk.ts`) and OpenAPI 3.1.
+- [Visual Editing](https://flatbase.dev/docs/data-and-studio/visual-editing): Click-to-edit overlay (`@flatbase/visual-editing`, `/sdk/visual-editing@1.js`), standalone Client Editor Mode (`/edit/:siteId`), read-only preview tokens, and MCP `cmsify_site` handoff.
 - [Authentication & Sessions](https://flatbase.dev/docs/auth-and-security/authentication): JWT, HttpOnly refresh rotation with BFF grace window, session revocation, password reset, scoped & publishable keys.
 - [RBAC & Visual Rule Builder](https://flatbase.dev/docs/auth-and-security/rbac-and-rules): Roles, policies, field allowlists, and compiled SQLite row-level predicates.
 - [Opt-In Multi-Tenancy](https://flatbase.dev/docs/auth-and-security/multi-tenancy): Zero-overhead single-tenant default, `$CURRENT_TENANT` isolation, `X-Flatbase-Tenant` scoping, usage metrics, and 403 suspension.
