@@ -14,9 +14,14 @@ interface Props {
   open: boolean;
   title: string;
   description?: string;
+  side?: "right" | "left";
+  dimOverlay?: boolean;
 }
 
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), {
+  side: "right",
+  dimOverlay: true,
+});
 const emit = defineEmits<{
   "update:open": [value: boolean];
 }>();
@@ -25,9 +30,17 @@ const emit = defineEmits<{
 <template>
   <DialogRoot :open="props.open" @update:open="(val) => emit('update:open', val)">
     <DialogPortal>
-      <DialogOverlay class="fixed inset-0 z-50 bg-overlay" />
+      <DialogOverlay
+        :class="[
+          'fixed inset-0 z-50',
+          props.dimOverlay ? 'bg-overlay' : 'bg-transparent',
+        ]"
+      />
       <DialogContent
-        class="fixed inset-y-3 right-3 z-50 flex w-[calc(100%-1.5rem)] max-w-lg flex-col overflow-hidden rounded-[16px] bg-subtle shadow-2xl focus:outline-none"
+        :class="[
+          'fixed inset-y-3 z-50 flex w-[calc(100%-1.5rem)] max-w-lg flex-col overflow-hidden rounded-[16px] bg-subtle shadow-2xl focus:outline-none',
+          props.side === 'left' ? 'left-3' : 'right-3',
+        ]"
       >
         <div class="flex items-start justify-between bg-raised px-5 py-4">
           <div>

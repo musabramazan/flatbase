@@ -20,6 +20,7 @@ import { flowRoutes } from "./routes/flows";
 import { mcpRoutes } from "./routes/mcp";
 import { tenantRoutes } from "./routes/tenants";
 import { migrateRoutes } from "./routes/migrate";
+import { getRegisteredPreviewOrigins, previewRoutes } from "./routes/preview";
 import { secretRoutes } from "./routes/secrets";
 import { batchRoutes } from "./routes/batch";
 import { backupRoutes } from "./routes/backups";
@@ -69,13 +70,25 @@ app.use("/api/*", async (c, next) => {
   const allowedRaw = (c.env as unknown as Record<string, string | undefined>).ALLOWED_ORIGINS?.trim();
   const origin = c.req.header("Origin");
 
-  if (allowedRaw && origin && origin !== "null") {
+  if (origin && origin !== "null") {
     const entries = allowedRaw
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => Boolean(s) && isValidHttpOrigin(s));
+      ? allowedRaw
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => Boolean(s) && isValidHttpOrigin(s))
+      : [];
     const isWildcard = entries.includes("*");
-    const matches = isWildcard || entries.includes(origin);
+    let matches = isWildcard || entries.includes(origin);
+
+    // Also allow GET/HEAD/OPTIONS from registered Visual Editor preview origins (never wildcard)
+    let isPreviewOriginOnly = false;
+    if (!matches && (c.req.method === "GET" || c.req.method === "HEAD" || c.req.method === "OPTIONS")) {
+      const previewOrigins = await getRegisteredPreviewOrigins(c.env.DB);
+      if (previewOrigins.has(origin)) {
+        matches = true;
+        isPreviewOriginOnly = true;
+      }
+    }
 
     if (matches) {
       const appendVary = (target: Headers, token: string) => {
@@ -95,10 +108,15 @@ app.use("/api/*", async (c, next) => {
           target.set("Access-Control-Allow-Origin", "*");
         } else {
           target.set("Access-Control-Allow-Origin", origin);
-          target.set("Access-Control-Allow-Credentials", "true");
+          if (!isPreviewOriginOnly) {
+            target.set("Access-Control-Allow-Credentials", "true");
+          }
           appendVary(target, "Origin");
         }
-        target.set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
+        target.set(
+          "Access-Control-Allow-Methods",
+          isPreviewOriginOnly ? "GET, HEAD, OPTIONS" : "GET, POST, PATCH, PUT, DELETE, OPTIONS"
+        );
         target.set(
           "Access-Control-Allow-Headers",
           "Authorization, Content-Type, X-Flatbase-Key, X-Flatbase-Tenant, X-Flatbase-Actor, X-Yunus-Key, X-Yunus-Tenant, X-Yunus-Actor, X-Turnstile-Token, If-Match, If-None-Match, Range"
@@ -184,6 +202,7 @@ app.get("/api/openapi.json", async (c) => {
 });
 
 app.route("/api/auth", authRoutes);
+app.route("/api", previewRoutes);
 app.route("/api", schemaRoutes);
 app.route("/api", accessRoutes);
 app.route("/api", fileRoutes);

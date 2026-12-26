@@ -21,6 +21,14 @@ interface Props {
   collection: CollectionSchema;
   item: Record<string, unknown> | null;
   initialValues?: Record<string, unknown> | null;
+  /** Optional list of field names to show by default (used by Visual Editor). */
+  visibleFields?: string[] | null;
+  /** Optional Sheet dock side ("right" | "left") for RTL preview support. */
+  drawerSide?: "right" | "left";
+  /** Whether to dim the background behind the drawer (default true; false in Visual Editor). */
+  dimOverlay?: boolean;
+  /** Optional custom title shown in the drawer header. */
+  titleOverride?: string | null;
 }
 
 interface M2MConfig {
@@ -36,8 +44,10 @@ const props = defineProps<Props>();
 
 const emit = defineEmits<{
   "update:open": [value: boolean];
-  saved: [];
+  saved: [record?: Record<string, unknown>];
 }>();
+
+const showAllFields = ref(false);
 
 const schemaStore = useSchemaStore();
 const form = reactive<Record<string, unknown>>({});
@@ -196,6 +206,30 @@ const editableFields = computed<FieldMeta[]>(() =>
     }
     return true;
   })
+);
+
+const isScoped = computed(
+  () =>
+    Boolean(props.visibleFields && props.visibleFields.length > 0) &&
+    !showAllFields.value
+);
+
+const displayedFields = computed<FieldMeta[]>(() => {
+  if (!isScoped.value || !props.visibleFields) return editableFields.value;
+  const allow = new Set(props.visibleFields);
+  const filtered = editableFields.value.filter((f) => allow.has(f.name));
+  return filtered.length > 0 ? filtered : editableFields.value;
+});
+
+const hiddenFieldCount = computed(() =>
+  Math.max(0, editableFields.value.length - displayedFields.value.length)
+);
+
+watch(
+  () => [props.open, props.visibleFields],
+  () => {
+    showAllFields.value = false;
+  }
 );
 
 function parseDefaultValue(field: FieldMeta): unknown {
@@ -389,7 +423,8 @@ function formatJsonField(fieldName: string) {
 
 function buildPayload(): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
-  for (const field of editableFields.value) {
+  const targetFields = isScoped.value ? displayedFields.value : editableFields.value;
+  for (const field of targetFields) {
     if (field.readonly) continue;
     if (isEdit.value && field.isPrimaryKey) continue;
     const val = form[field.name];
@@ -407,26 +442,28 @@ function buildPayload(): Record<string, unknown> {
     }
   }
 
-  for (const cfg of m2mConfigs.value) {
-    const desired = m2mSelected[cfg.junctionCollection] ?? [];
-    const initialMap = m2mInitialMap[cfg.junctionCollection] ?? new Map();
-    const desiredStrSet = new Set(desired.map(String));
+  if (!isScoped.value) {
+    for (const cfg of m2mConfigs.value) {
+      const desired = m2mSelected[cfg.junctionCollection] ?? [];
+      const initialMap = m2mInitialMap[cfg.junctionCollection] ?? new Map();
+      const desiredStrSet = new Set(desired.map(String));
 
-    const toCreate = desired
-      .filter((id) => !initialMap.has(String(id)))
-      .map((id) => ({ [cfg.targetFkField]: id }));
-    const toDelete: Array<string | number> = [];
-    for (const [targetIdStr, junctionPk] of initialMap.entries()) {
-      if (!desiredStrSet.has(targetIdStr)) {
-        toDelete.push(junctionPk);
+      const toCreate = desired
+        .filter((id) => !initialMap.has(String(id)))
+        .map((id) => ({ [cfg.targetFkField]: id }));
+      const toDelete: Array<string | number> = [];
+      for (const [targetIdStr, junctionPk] of initialMap.entries()) {
+        if (!desiredStrSet.has(targetIdStr)) {
+          toDelete.push(junctionPk);
+        }
       }
-    }
 
-    if (toCreate.length > 0 || toDelete.length > 0) {
-      payload[cfg.junctionCollection] = {
-        ...(toCreate.length > 0 ? { create: toCreate } : {}),
-        ...(toDelete.length > 0 ? { delete: toDelete } : {}),
-      };
+      if (toCreate.length > 0 || toDelete.length > 0) {
+        payload[cfg.junctionCollection] = {
+          ...(toCreate.length > 0 ? { create: toCreate } : {}),
+          ...(toDelete.length > 0 ? { delete: toDelete } : {}),
+        };
+      }
     }
   }
 
@@ -440,25 +477,34 @@ async function handleSave(forceOverwrite = false) {
   conflictDetected.value = false;
   try {
     const payload = buildPayload();
+    let savedRecord: Record<string, unknown> | undefined;
     if (isEdit.value && props.collection.primaryKey) {
       const pk = props.item![props.collection.primaryKey];
       const headers: Record<string, string> = {};
       if (!forceOverwrite && itemEtag.value) {
         headers["If-Match"] = itemEtag.value;
       }
-      await apiFetch(`/api/items/${props.collection.collection}/${String(pk)}`, {
-        method: "PATCH",
-        headers,
-        body: JSON.stringify(payload),
-      });
+      const res = await apiFetch<{ data?: Record<string, unknown> }>(
+        `/api/items/${props.collection.collection}/${String(pk)}`,
+        {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify(payload),
+        }
+      );
+      savedRecord = res?.data;
     } else {
-      await apiFetch(`/api/items/${props.collection.collection}`, {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
+      const res = await apiFetch<{ data?: Record<string, unknown> }>(
+        `/api/items/${props.collection.collection}`,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }
+      );
+      savedRecord = res?.data;
     }
     emit("update:open", false);
-    emit("saved");
+    emit("saved", savedRecord);
   } catch (err) {
     if (err instanceof ApiError && err.status === 412) {
       conflictDetected.value = true;
@@ -489,7 +535,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 <template>
   <Sheet
     :open="props.open"
-    :title="isEdit ? `Edit ${props.collection.collection}` : `New ${props.collection.collection}`"
+    :side="props.drawerSide ?? 'right'"
+    :dim-overlay="props.dimOverlay ?? true"
+    :title="props.titleOverride || (isEdit ? `Edit ${props.collection.collection}` : `New ${props.collection.collection}`)"
     :description="
       isEdit && props.collection.primaryKey
         ? `Primary key #${String(props.item?.[props.collection.primaryKey])}`
@@ -640,7 +688,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         </div>
       </div>
 
-      <div v-for="field in editableFields" :key="field.name" class="space-y-1.5">
+      <div v-for="field in displayedFields" :key="field.name" class="space-y-1.5">
         <div class="flex items-center justify-between gap-2">
           <Label class="flex items-center gap-1.5">
             <span>{{ field.name }}</span>
@@ -803,7 +851,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
       <!-- Inline M2M Junction Chips (e.g. tags on posts) -->
       <div
-        v-for="cfg in m2mConfigs"
+        v-for="cfg in isScoped ? [] : m2mConfigs"
         :key="cfg.junctionCollection"
         class="space-y-2 border-t border-rule pt-3"
       >
@@ -834,6 +882,23 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
             <span>{{ opt.label }}</span>
           </button>
         </div>
+      </div>
+
+      <div
+        v-if="props.visibleFields && props.visibleFields.length > 0 && (hiddenFieldCount > 0 || showAllFields)"
+        class="border-t border-rule pt-3"
+      >
+        <button
+          type="button"
+          class="text-xs font-medium text-muted transition-colors hover:text-ink cursor-pointer"
+          @click="showAllFields = !showAllFields"
+        >
+          {{
+            showAllFields
+              ? "Focus on selected fields"
+              : `Show all fields (${hiddenFieldCount} more)`
+          }}
+        </button>
       </div>
     </form>
 

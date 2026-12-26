@@ -208,13 +208,18 @@ export function createFlatbaseClient(options: FlatbaseClientOptions) {
   const fetcher: typeof fetch = options.binding
     ? options.binding.fetch.bind(options.binding)
     : options.fetch ?? fetch;
+  let previewToken: string | null = null;
 
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
-    if (options.token && !headers.has("Authorization")) {
+    const method = (init.method ?? "GET").toUpperCase();
+    const usePreview = Boolean(previewToken) && (method === "GET" || method === "HEAD");
+    if (usePreview && !headers.has("Authorization")) {
+      headers.set("Authorization", \`Bearer \${previewToken}\`);
+    } else if (options.token && !headers.has("Authorization")) {
       headers.set("Authorization", \`Bearer \${options.token}\`);
     }
-    if (options.publishableKey && !headers.has("X-Flatbase-Key")) {
+    if (!usePreview && options.publishableKey && !headers.has("X-Flatbase-Key")) {
       headers.set("X-Flatbase-Key", options.publishableKey);
     }
     if (options.tenantId && !headers.has("X-Flatbase-Tenant")) {
@@ -245,6 +250,11 @@ export function createFlatbaseClient(options: FlatbaseClientOptions) {
   }
 
   return {
+    /** Swap in a short-lived read-only Visual Editor preview token for draft reads. */
+    setPreviewToken(token: string | null) {
+      previewToken = token;
+    },
+
     health() {
       return request<{ status: string; service: string; version: string; db: string; timestamp: string }>("/api/health");
     },

@@ -8,6 +8,7 @@ export type AppVariables = {
   user: AuthUser | null;
   apiKeyScopes: string[] | null;
   apiKeyType: ApiKeyType | null;
+  isPreviewToken: boolean;
 };
 
 export type AppContext = Context<{ Bindings: Env; Variables: AppVariables }>;
@@ -126,6 +127,7 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
   let user: AuthUser | null = null;
   let apiKeyScopes: string[] | null = null;
   let apiKeyType: ApiKeyType | null = null;
+  let isPreviewToken = false;
 
   const isPublishablePrefix = (val: string) =>
     val.startsWith("flt_pk_") || val.startsWith("yun_pk_");
@@ -226,10 +228,27 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
       }
     } else {
       const secret = await resolveJwtSecret(c.env);
-      const claims = await verifyJwt<{ sub?: string; typ?: string }>(token, secret);
-      // Only accept session access JWTs (typ === "access" or legacy untyped session JWTs).
-      // Reject purpose-scoped tickets (r2_up, r2_multipart, rt, asset, preview, etc.).
-      if (claims?.sub && (claims.typ === undefined || claims.typ === "access")) {
+      const claims = await verifyJwt<{ sub?: string; typ?: string; tid?: string | null }>(
+        token,
+        secret
+      );
+      if (claims?.sub && claims.typ === "preview") {
+        const baseUser = await loadUserById(c.env.DB, claims.sub);
+        if (baseUser) {
+          isPreviewToken = true;
+          const pinnedTenantId =
+            typeof claims.tid === "string" && claims.tid.trim()
+              ? claims.tid.trim()
+              : baseUser.tenant_id ?? null;
+          user = {
+            ...baseUser,
+            // Preview tokens are strictly read-only and NEVER hold admin_access.
+            admin_access: false,
+            tenant_id: pinnedTenantId,
+            scoped_tenant: Boolean(pinnedTenantId),
+          };
+        }
+      } else if (claims?.sub && (claims.typ === undefined || claims.typ === "access")) {
         user = await loadUserById(c.env.DB, claims.sub);
       } else if (isSecretKeyPrefix(token)) {
         const tokenHash = await sha256Hex(token);
@@ -405,6 +424,38 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
   c.set("user", user);
   c.set("apiKeyScopes", apiKeyScopes);
   c.set("apiKeyType", apiKeyType);
+  c.set("isPreviewToken", isPreviewToken);
+
+  // Preview tokens are strictly read-only, allowlisted to items/assets/health,
+  // and cannot use tenant or actor impersonation headers.
+  if (isPreviewToken) {
+    if (
+      c.req.header("X-Flatbase-Tenant") ||
+      c.req.header("X-Yunus-Tenant") ||
+      c.req.header("X-Flatbase-Actor") ||
+      c.req.header("X-Yunus-Actor")
+    ) {
+      throw new HttpError(
+        403,
+        "FORBIDDEN",
+        "Preview tokens cannot use tenant or actor impersonation headers."
+      );
+    }
+    const method = c.req.method.toUpperCase();
+    const path = c.req.path;
+    const isReadMethod = method === "GET" || method === "HEAD" || method === "OPTIONS";
+    const isAllowedPreviewPath =
+      path.startsWith("/api/items/") ||
+      path.startsWith("/api/assets/") ||
+      path === "/api/health";
+    if (!isReadMethod || !isAllowedPreviewPath) {
+      throw new HttpError(
+        403,
+        "INSUFFICIENT_SCOPE",
+        "Preview tokens are strictly read-only and limited to items and assets."
+      );
+    }
+  }
 
   // Publishable keys are restricted strictly to public data/asset/realtime endpoints
   // (plus POST /api/files when explicitly granted files:upload_private)
@@ -496,6 +547,13 @@ export const requireAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVaria
   if (!c.get("user")) {
     throw new HttpError(401, "INVALID_CREDENTIALS", "Authentication required.");
   }
+  if (c.get("isPreviewToken")) {
+    throw new HttpError(
+      403,
+      "INSUFFICIENT_SCOPE",
+      "Preview tokens cannot access authenticated user endpoints."
+    );
+  }
   if (c.get("apiKeyType") === "publishable") {
     throw new HttpError(
       403,
@@ -514,7 +572,7 @@ export const requireAdmin: MiddlewareHandler<{ Bindings: Env; Variables: AppVari
   if (!user) {
     throw new HttpError(401, "INVALID_CREDENTIALS", "Authentication required.");
   }
-  if (!user.admin_access) {
+  if (c.get("isPreviewToken") || !user.admin_access) {
     throw new HttpError(403, "FORBIDDEN", "Administrator access is required.");
   }
   await next();

@@ -100,6 +100,22 @@ export async function createD1BackupSnapshot(
   };
 }
 
+/**
+ * Deletes older D1 backup snapshots in R2 beyond the most recent `retainCount`.
+ */
+export async function pruneD1Backups(env: Env, retainCount: number): Promise<number> {
+  if (!env.STORAGE || retainCount < 1) return 0;
+  const listed = await env.STORAGE.list({ prefix: BACKUP_PREFIX, limit: 200 });
+  const objects = listed.objects
+    .filter((obj) => isSafeBackupKey(obj.key.slice(BACKUP_PREFIX.length)))
+    .sort((a, b) => b.uploaded.getTime() - a.uploaded.getTime());
+
+  if (objects.length <= retainCount) return 0;
+  const toDelete = objects.slice(retainCount).map((obj) => obj.key);
+  await Promise.all(toDelete.map((key) => env.STORAGE.delete(key)));
+  return toDelete.length;
+}
+
 backupRoutes.get("/", async (c) => {
   if (!c.env.STORAGE) {
     return c.json({ data: [], meta: { storage_enabled: false } });

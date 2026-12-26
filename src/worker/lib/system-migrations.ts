@@ -310,6 +310,23 @@ const SYSTEM_MIGRATIONS: SystemMigrationDef[] = [
         .run();
     },
   },
+  {
+    name: "0006_visual_editor_sites.sql",
+    description:
+      "Adds nullable visual_editor_sites JSON column on _cms_settings for single-tenant Visual Editor site configurations.",
+    isApplied: async (db) => {
+      const cols = await getTableColumns(db, "_cms_settings");
+      return cols.has("visual_editor_sites");
+    },
+    apply: async (db) => {
+      await addColumnIfMissing(
+        db,
+        "_cms_settings",
+        "visual_editor_sites",
+        `ALTER TABLE _cms_settings ADD COLUMN visual_editor_sites TEXT`
+      );
+    },
+  },
 ];
 
 export interface SystemMigrationStatus {

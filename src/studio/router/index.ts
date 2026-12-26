@@ -18,6 +18,16 @@ export const router = createRouter({
       meta: { public: true },
     },
     {
+      path: "/edit/:siteId?",
+      name: "client-visual-editor",
+      component: () => import("@/modules/visual-editing/VisualEditorView.vue"),
+    },
+    {
+      path: "/visual-editor/:siteId?",
+      name: "visual-editor",
+      component: () => import("@/modules/visual-editing/VisualEditorView.vue"),
+    },
+    {
       path: "/",
       component: StudioShell,
       children: [

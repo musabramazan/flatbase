@@ -115,6 +115,7 @@ describe("System Upgrades & In-Place D1 Migrations", () => {
       "0003_auth_rotation_grace.sql",
       "0004_media_and_password_reset.sql",
       "0005_email_verification.sql",
+      "0006_visual_editor_sites.sql",
     ]);
     expect(migrateJson.data.status.upToDate).toBe(true);
     expect(migrateJson.data.status.pending).toHaveLength(0);

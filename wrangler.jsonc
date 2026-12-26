@@ -35,6 +35,9 @@
       "new_sqlite_classes": ["RealtimeHub"]
     }
   ],
+  "triggers": {
+    "crons": ["0 * * * *"]
+  },
   "observability": {
     "enabled": true,
     "logs": {

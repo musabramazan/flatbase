@@ -53,6 +53,11 @@ const operationSchema = z.discriminatedUnion("type", [
     name: z.string().max(80).optional(),
     message: z.string().min(1).max(1000),
   }),
+  z.object({
+    type: z.literal("backup_d1"),
+    name: z.string().max(80).optional(),
+    retain_count: z.number().int().min(1).max(90).optional(),
+  }),
 ]);
 
 const triggerConfigSchema = z.object({
@@ -80,10 +85,17 @@ const createFlowSchema = z.object({
 
 const updateFlowSchema = createFlowSchema.partial();
 
-function validateOperations(ops: FlowOperation[]) {
+function validateOperations(ops: FlowOperation[], tenantId?: string | null) {
   for (const op of ops) {
     if (op.type === "http_request" && !op.url.includes("{{")) {
       assertValidWebhookUrl(op.url);
+    }
+    if (op.type === "backup_d1" && tenantId) {
+      throw new HttpError(
+        403,
+        "FORBIDDEN",
+        "Tenant-scoped flows cannot include workspace-wide backup_d1 operations."
+      );
     }
   }
 }
@@ -139,9 +151,8 @@ flowRoutes.post("/", async (c) => {
     throw new HttpError(400, "INVALID_PAYLOAD", parsed.error.issues[0]?.message ?? "Invalid flow payload.");
   }
 
-  validateOperations(parsed.data.operations);
-
-  const tenantId = parsed.data.tenant_id ?? null;
+  const tenantId = parsed.data.tenant_id ?? c.get("user")?.tenant_id ?? null;
+  validateOperations(parsed.data.operations, tenantId);
   if (tenantId && (await hasMultitenancy(c.env.DB))) {
     const exists = await c.env.DB.prepare(`SELECT id FROM _cms_tenants WHERE id = ?`)
       .bind(tenantId)
@@ -208,16 +219,15 @@ flowRoutes.patch("/:id", async (c) => {
     throw new HttpError(400, "INVALID_PAYLOAD", parsed.error.issues[0]?.message ?? "Invalid flow update.");
   }
 
-  if (parsed.data.operations) {
-    validateOperations(parsed.data.operations);
-  }
-
   const current = parseFlowRow(existing);
+  const nextTenantId =
+    parsed.data.tenant_id !== undefined ? parsed.data.tenant_id : current.tenant_id;
+  if (parsed.data.operations || parsed.data.tenant_id !== undefined) {
+    validateOperations(parsed.data.operations ?? current.operations, nextTenantId);
+  }
   const nextName = parsed.data.name ?? current.name;
   const nextDesc =
     parsed.data.description !== undefined ? parsed.data.description : current.description;
-  const nextTenantId =
-    parsed.data.tenant_id !== undefined ? parsed.data.tenant_id : current.tenant_id;
   const nextStatus = parsed.data.status ?? current.status;
   const nextTriggerType = parsed.data.trigger_type ?? current.trigger_type;
   const nextTriggerConfig = parsed.data.trigger_config ?? current.trigger_config;

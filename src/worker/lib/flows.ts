@@ -5,6 +5,7 @@ import { assertCollection, HttpError } from "./db";
 import { getSchema, quoteIdent } from "./schema";
 import { collectionHasTenantColumn } from "./tenants";
 import { assertValidWebhookUrl } from "./webhooks";
+import { createD1BackupSnapshot, pruneD1Backups } from "../routes/backups";
 
 export type FlowTriggerType = "event" | "schedule" | "manual";
 export type FlowEventAction = "create" | "update" | "delete";
@@ -45,6 +46,11 @@ export type FlowOperation =
       type: "log";
       name?: string;
       message: string;
+    }
+  | {
+      type: "backup_d1";
+      name?: string;
+      retain_count?: number;
     };
 
 export interface CmsFlow {
@@ -315,6 +321,20 @@ export async function executeFlow(
       if (op.type === "log") {
         const message = interpolateTemplate(op.message, templateContext);
         output = { message };
+      } else if (op.type === "backup_d1") {
+        if (flow.tenant_id) {
+          throw new HttpError(
+            403,
+            "FORBIDDEN",
+            "Tenant-scoped flows cannot run workspace-wide D1 backups."
+          );
+        }
+        const summary = await createD1BackupSnapshot(env, trigger.user ?? null);
+        const pruned =
+          op.retain_count && op.retain_count >= 1
+            ? await pruneD1Backups(env, op.retain_count)
+            : 0;
+        output = { ...summary, pruned };
       } else if (op.type === "http_request") {
         const targetUrl = interpolateTemplate(op.url, httpTemplateContext);
         assertValidWebhookUrl(targetUrl);
@@ -546,7 +566,46 @@ export function dispatchFlows(
   }
 }
 
-export async function runScheduledFlows(env: Env, cron?: string): Promise<number> {
+function matchesCronField(field: string, value: number): boolean {
+  if (field === "*") return true;
+  for (const part of field.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("*/")) {
+      const step = Number(trimmed.slice(2));
+      if (Number.isInteger(step) && step > 0 && value % step === 0) return true;
+      continue;
+    }
+    const rangeMatch = /^(\d+)-(\d+)$/.exec(trimmed);
+    if (rangeMatch) {
+      const start = Number(rangeMatch[1]);
+      const end = Number(rangeMatch[2]);
+      if (value >= start && value <= end) return true;
+      continue;
+    }
+    if (/^\d+$/.test(trimmed) && Number(trimmed) === value) return true;
+  }
+  return false;
+}
+
+export function matchesCronExpression(expr: string, date: Date): boolean {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return false;
+  const [min, hour, dom, month, dow] = parts as [string, string, string, string, string];
+  return (
+    matchesCronField(min, date.getUTCMinutes()) &&
+    matchesCronField(hour, date.getUTCHours()) &&
+    matchesCronField(dom, date.getUTCDate()) &&
+    matchesCronField(month, date.getUTCMonth() + 1) &&
+    matchesCronField(dow, date.getUTCDay())
+  );
+}
+
+export async function runScheduledFlows(
+  env: Env,
+  cron?: string,
+  now: Date = new Date()
+): Promise<number> {
   const rows = await env.DB.prepare(
     `SELECT * FROM _cms_flows WHERE status = 'active' AND trigger_type = 'schedule'`
   ).all<RawFlowRow>();
@@ -554,12 +613,17 @@ export async function runScheduledFlows(env: Env, cron?: string): Promise<number
   const flows = (rows.results ?? []).map(parseFlowRow);
   let ran = 0;
   for (const flow of flows) {
-    if (cron && flow.trigger_config.cron && flow.trigger_config.cron !== cron) {
-      continue;
+    const flowCron = flow.trigger_config.cron?.trim();
+    if (flowCron) {
+      const exactMatch = Boolean(cron && flowCron === cron);
+      const timeMatch = matchesCronExpression(flowCron, now);
+      if (!exactMatch && !timeMatch) {
+        continue;
+      }
     }
     await executeFlow(env, flow, {
       action: "schedule",
-      payload: { cron: cron ?? flow.trigger_config.cron ?? "manual" },
+      payload: { cron: cron ?? flowCron ?? "manual" },
     });
     ran++;
   }

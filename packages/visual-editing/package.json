@@ -1,0 +1,16 @@
+{
+  "name": "@flatbase/visual-editing",
+  "version": "0.1.0",
+  "description": "Zero-dependency client overlay and host bridge for Flatbase Visual Editing.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts",
+    "./host": "./src/host.ts",
+    "./protocol": "./src/protocol.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "license": "MIT"
+}

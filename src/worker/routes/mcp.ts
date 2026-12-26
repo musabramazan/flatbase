@@ -33,6 +33,11 @@ import { getSchema, quoteIdent } from "../lib/schema";
 import { applyAutoTenantFilter, hasMultitenancy } from "../lib/tenants";
 import { assertValidWebhookUrl, dispatchWebhooks } from "../lib/webhooks";
 import { previewMigration, runMigration } from "./migrate";
+import {
+  loadSitesForTenantOrGlobal,
+  saveSitesForTenantOrGlobal,
+  visualEditorSiteSchema,
+} from "./preview";
 import { hasCollectionScope, requireAuth, type AppContext, type AppVariables } from "../middleware/auth";
 
 export const mcpRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -456,7 +461,96 @@ const ALL_TOOLS: McpToolDef[] = [
       required: ["target_url", "target_api_key", "confirm_target_origin"],
     },
   },
+  {
+    name: "configure_visual_editor_site",
+    description:
+      "Register or update a Visual Editor site configuration (previewUrl, allowedOrigins, pages, quickDrawers, locales) for the current workspace/tenant. Admin-only.",
+    readOnly: false,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Unique site slug (e.g. 'marketing-site')." },
+        name: { type: "string", description: "Display name (e.g. 'Main Marketing Site')." },
+        previewUrl: { type: "string", description: "Preview URL (e.g. 'https://example.com')." },
+        allowedOrigins: {
+          type: "array",
+          items: { type: "string" },
+          description: "Exact http:// or https:// origins allowed to exchange postMessage events (no wildcards).",
+        },
+        pages: {
+          type: "object",
+          description: "Optional { collection, pathField, titleField?, statusField? } for Page Switcher & Publish.",
+        },
+        quickDrawers: {
+          type: "array",
+          description: "Optional off-canvas quick drawers [{ label, collection, item?, fields? }].",
+        },
+        locales: {
+          type: "array",
+          description: "Optional locale switcher entries [{ code, label, dir?, mode?, param? }].",
+        },
+      },
+      required: ["id", "name", "previewUrl", "allowedOrigins"],
+    },
+  },
+  {
+    name: "verify_visual_editing",
+    description:
+      "Diagnostic check for a Visual Editor site: fetches previewUrl (SSRF-guarded), inspects CSP frame-ancestors and X-Frame-Options headers, and checks for data-flatbase markers. Admin-only.",
+    readOnly: true,
+    adminOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Registered Visual Editor site ID." },
+        preview_url: { type: "string", description: "Optional explicit preview URL to check." },
+      },
+    },
+  },
 ];
+
+const MCP_PROMPTS = [
+  {
+    name: "cmsify_site",
+    description:
+      "Playbook to convert any static or AI-generated frontend (Nuxt, Next.js, Astro, Vite, HTML) into a Flatbase-backed, visually editable site with zero layout lock-in.",
+    arguments: [
+      { name: "site_name", description: "Human-friendly site name (e.g. 'Draftwrap Landing')", required: false },
+      { name: "framework", description: "Frontend framework (e.g. 'Nuxt', 'Next.js', 'Astro', 'HTML')", required: false },
+      { name: "preview_url", description: "Preview or production site URL (e.g. 'https://draftwrap.com')", required: false },
+    ],
+  },
+] as const;
+
+function buildCmsifyPromptText(
+  flatbaseOrigin: string,
+  args: Record<string, unknown>
+): string {
+  const siteName = typeof args.site_name === "string" && args.site_name.trim() ? args.site_name.trim() : "My Site";
+  const framework = typeof args.framework === "string" && args.framework.trim() ? args.framework.trim() : "your frontend framework";
+  const previewUrl =
+    typeof args.preview_url === "string" && args.preview_url.trim()
+      ? args.preview_url.trim()
+      : "http://localhost:3000";
+
+  return [
+    `Convert "${siteName}" (${framework}) into a Flatbase-backed, visually editable site connected to ${flatbaseOrigin}.`,
+    "",
+    "Follow these steps strictly in order:",
+    "1. **Audit editable content**: Identify hardcoded copy (hero headlines, subheadings, CTAs, feature cards, FAQs, SEO metadata), hero/content images (skip small UI icons/SVGs), and any lead/contact forms.",
+    "2. **Provision schema & RBAC in 1-2 calls**:",
+    "   - Call `create_collection` (with UUID primary keys and `status` choices `['draft', 'published']`) for your content collections (e.g. `pages`, `landing_sections`, `site_settings`).",
+    "   - Call `batch_permissions` to grant `public_policy` read access filtered to `{ status: { _eq: 'published' } }` (and create access on form submission collections if needed).",
+    "3. **Seed initial content**: Upload content images via Flatbase R2 (`/api/files`) and insert the existing site copy into Flatbase via `batch_write` so the site looks identical before and after.",
+    "4. **Wire the typed SDK**: Fetch `/api/schema/sdk.ts` via `get_typed_sdk`, initialize `createFlatbaseClient({ baseUrl, publishableKey })`, and replace hardcoded copy with live fetches.",
+    "5. **Wire `@flatbase/visual-editing`**:",
+    "   - Add `data-flatbase` attributes using `setAttr({ collection, item, fields, label })` on editable DOM containers without breaking layout or animations.",
+    `   - Call \`apply({ flatbaseUrl: "${flatbaseOrigin}", onPreviewToken: (token) => { client.setPreviewToken(token); refresh(); }, onSaved: () => refresh() })\` once in the root layout (no-ops automatically for normal visitors).`,
+    `   - Add HTTP response header \`Content-Security-Policy: frame-ancestors ${flatbaseOrigin}\` (and remove any \`X-Frame-Options: DENY\` header) on the frontend.`,
+    `6. **Register & verify**: Call \`configure_visual_editor_site\` with \`previewUrl: "${previewUrl}"\` and exact \`allowedOrigins\`, then call \`verify_visual_editing\` to confirm headers and \`data-flatbase\` markers pass.`,
+  ].join("\n");
+}
 
 function canWriteWithScopes(scopes: string[] | null): boolean {
   if (!scopes) return true;
@@ -537,8 +631,42 @@ mcpRoutes.post("/", async (c) => {
     return c.json(
       jsonRpcResult(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, prompts: {} },
         serverInfo: { name: "flatbase", version: FLATBASE_VERSION },
+      })
+    );
+  }
+
+  if (method === "prompts/list") {
+    return c.json(
+      jsonRpcResult(id, {
+        prompts: MCP_PROMPTS,
+      })
+    );
+  }
+
+  if (method === "prompts/get") {
+    const promptName = typeof params?.name === "string" ? params.name : "";
+    const promptArgs =
+      params?.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
+        ? (params.arguments as Record<string, unknown>)
+        : {};
+    if (promptName !== "cmsify_site") {
+      return c.json(jsonRpcError(id, -32602, `Unknown prompt "${promptName}".`), 400);
+    }
+    const flatbaseOrigin = new URL(c.req.url).origin;
+    return c.json(
+      jsonRpcResult(id, {
+        description: MCP_PROMPTS[0].description,
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: buildCmsifyPromptText(flatbaseOrigin, promptArgs),
+            },
+          },
+        ],
       })
     );
   }
@@ -1622,6 +1750,85 @@ async function executeMcpTool(
       out.push({ op: m.op, collection: m.collection, data: projected });
     }
     return { count: out.length, results: out };
+  }
+
+  if (toolName === "configure_visual_editor_site") {
+    const parsed = visualEditorSiteSchema.safeParse(args);
+    if (!parsed.success) {
+      throw new HttpError(
+        400,
+        "FAILED_VALIDATION",
+        parsed.error.issues[0]?.message ?? "Invalid Visual Editor site configuration."
+      );
+    }
+    const existing = await loadSitesForTenantOrGlobal(c.env.DB, user.tenant_id);
+    const next = existing.filter((s) => s.id !== parsed.data.id);
+    next.push(parsed.data);
+    await saveSitesForTenantOrGlobal(c.env.DB, user.tenant_id, next);
+    const origin = new URL(c.req.url).origin;
+    return {
+      site: parsed.data,
+      client_editor_url: `${origin}/edit/${encodeURIComponent(parsed.data.id)}`,
+      required_csp_header: `Content-Security-Policy: frame-ancestors ${origin}`,
+    };
+  }
+
+  if (toolName === "verify_visual_editing") {
+    const siteId = typeof args.site_id === "string" ? args.site_id.trim() : "";
+    let targetUrl = typeof args.preview_url === "string" ? args.preview_url.trim() : "";
+    if (!targetUrl && siteId) {
+      const sites = await loadSitesForTenantOrGlobal(c.env.DB, user.tenant_id);
+      const match = sites.find((s) => s.id === siteId);
+      if (!match) {
+        throw new HttpError(404, "SITE_NOT_FOUND", `Visual Editor site "${siteId}" not found.`);
+      }
+      targetUrl = match.previewUrl;
+    }
+    if (!targetUrl) {
+      throw new HttpError(400, "FAILED_VALIDATION", "Provide either site_id or preview_url.");
+    }
+
+    assertValidWebhookUrl(targetUrl);
+    const flatbaseOrigin = new URL(c.req.url).origin;
+    const res = await fetch(targetUrl, {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(8_000),
+    });
+    const csp = res.headers.get("content-security-policy") ?? "";
+    const xfo = res.headers.get("x-frame-options") ?? "";
+    const html = res.ok ? await res.text().catch(() => "") : "";
+
+    const xfoBlocks = /^(deny|sameorigin)$/i.test(xfo.trim());
+    const hasFrameAncestors = /frame-ancestors/i.test(csp);
+    const allowsFlatbase =
+      hasFrameAncestors &&
+      (csp.includes(flatbaseOrigin) || /frame-ancestors[^;]*\*/i.test(csp));
+    const dataFlatbaseCount = (html.match(/data-flatbase=/g) ?? []).length;
+
+    const warnings: string[] = [];
+    if (xfoBlocks && !allowsFlatbase) {
+      warnings.push(`X-Frame-Options: ${xfo} blocks framing. Replace with: Content-Security-Policy: frame-ancestors ${flatbaseOrigin}`);
+    }
+    if (!hasFrameAncestors) {
+      warnings.push(`Missing CSP frame-ancestors header. Recommended: Content-Security-Policy: frame-ancestors ${flatbaseOrigin}`);
+    } else if (!allowsFlatbase) {
+      warnings.push(`CSP frame-ancestors does not include ${flatbaseOrigin}.`);
+    }
+    if (res.status >= 300 && res.status < 400) {
+      warnings.push(`Preview URL returned redirect HTTP ${res.status}. Point previewUrl at the final destination URL.`);
+    }
+
+    return {
+      url: targetUrl,
+      status: res.status,
+      frameable: res.ok && (!xfoBlocks || allowsFlatbase),
+      has_frame_ancestors: hasFrameAncestors,
+      allows_flatbase_origin: allowsFlatbase,
+      x_frame_options: xfo || null,
+      data_flatbase_nodes_in_ssr_html: dataFlatbaseCount,
+      warnings,
+    };
   }
 
   throw new HttpError(400, "UNKNOWN_TOOL", `Unhandled tool "${toolName}".`);

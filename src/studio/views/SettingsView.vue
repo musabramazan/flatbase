@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { Check, Copy, ExternalLink, KeyRound, Lock, Monitor, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-vue-next";
 import type { ApiKeyType, CmsEnvSecret, CmsSettings, CmsTenant, StudioThemePreference } from "@shared/types";
@@ -14,6 +14,13 @@ import Button from "@/components/ui/Button.vue";
 import Card from "@/components/ui/Card.vue";
 import Input from "@/components/ui/Input.vue";
 import Select from "@/components/ui/Select.vue";
+
+const VisualEditorSitesCard = defineAsyncComponent(
+  () => import("@/modules/visual-editing/VisualEditorSitesCard.vue")
+);
+const BackupScheduleBar = defineAsyncComponent(
+  () => import("@/components/BackupScheduleBar.vue")
+);
 
 const route = useRoute();
 const router = useRouter();
@@ -726,6 +733,9 @@ async function copyText(text: string, target: "token" | "curl") {
       </nav>
 
       <div class="max-w-3xl space-y-5">
+      <div v-if="isAdmin" id="sec-visual-editor" class="scroll-mt-6">
+        <VisualEditorSitesCard />
+      </div>
       <Card id="sec-workspace" class="scroll-mt-6 overflow-hidden">
         <div class="border-b border-rule px-5 py-3.5">
           <h2 class="text-[14px] font-semibold text-ink">Workspace Identity</h2>
@@ -1067,6 +1077,10 @@ async function copyText(text: string, target: "token" | "curl") {
         </div>
 
         <div class="p-5">
+          <BackupScheduleBar
+            v-if="backupsStorageEnabled"
+            @completed="fetchBackups"
+          />
           <div
             v-if="backupError"
             class="mb-3 rounded-[6px] border border-negative-border bg-negative-bg px-3 py-2 text-xs text-negative-ink"

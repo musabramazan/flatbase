@@ -388,6 +388,39 @@ export interface SqlQueryResponse {
   };
 }
 
+export interface VisualEditorQuickDrawer {
+  label: string;
+  collection: string;
+  /** Fixed/singleton record ID, or omit to bind to the currently active page record. */
+  item?: string;
+  fields?: string[];
+}
+
+export interface VisualEditorLocale {
+  code: string;
+  label: string;
+  dir?: "ltr" | "rtl";
+  /** How the locale is applied to the preview URL (defaults to "query" -> ?lang=<code>). */
+  mode?: "query" | "pathPrefix";
+  /** Query parameter name when mode === "query" (defaults to "lang"). */
+  param?: string;
+}
+
+export interface VisualEditorSiteConfig {
+  id: string;
+  name: string;
+  previewUrl: string;
+  allowedOrigins: string[];
+  pages?: {
+    collection: string;
+    pathField: string;
+    titleField?: string;
+    statusField?: string;
+  };
+  quickDrawers?: VisualEditorQuickDrawer[];
+  locales?: VisualEditorLocale[];
+}
+
 export interface CmsFolder {
   id: string;
   name: string;
