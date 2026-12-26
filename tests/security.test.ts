@@ -443,4 +443,56 @@ describe("Backend Security Hardening", () => {
     expect(assetRes.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'");
     expect(assetRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
+
+  it("rejects purpose-scoped JWT tickets (rt, r2_up, preview) as Bearer session tokens", async () => {
+    // 1. Mint a realtime ticket (typ: "rt", sub: adminId)
+    const rtRes = await api("/api/realtime/ticket", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ collection: "posts" }),
+    });
+    expect(rtRes.status).toBe(200);
+    const rtTicket = ((await rtRes.json()) as { data: { ticket: string } }).data.ticket;
+
+    // Replaying the realtime ticket as a session Bearer token must fail with 401
+    const meWithRt = await api("/api/auth/me", {
+      headers: { Authorization: `Bearer ${rtTicket}` },
+    });
+    expect(meWithRt.status).toBe(401);
+
+    const sqlWithRt = await api("/api/sql", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${rtTicket}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ sql: "SELECT 1", readOnly: true }),
+    });
+    expect(sqlWithRt.status).toBe(401);
+
+    // 2. Mint an R2 presigned upload token (typ: "r2_up", sub: adminId)
+    const presignRes = await api("/api/files/presign", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        filename: "sample.png",
+        type: "image/png",
+        filesize: 128,
+      }),
+    });
+    expect(presignRes.status).toBe(200);
+    const r2UpToken = ((await presignRes.json()) as { data: { ticket: string } }).data.ticket;
+    expect(r2UpToken).toBeTruthy();
+
+    const meWithR2 = await api("/api/auth/me", {
+      headers: { Authorization: `Bearer ${r2UpToken}` },
+    });
+    expect(meWithR2.status).toBe(401);
+  });
 });

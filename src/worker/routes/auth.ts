@@ -116,7 +116,7 @@ async function createSessionTokens(
     .run();
 
   const { token: accessToken, expiresAt } = await signJwt(
-    { sub: user.id, role: user.role_id, admin: user.admin_access },
+    { typ: "access", sub: user.id, role: user.role_id, admin: user.admin_access },
     secret,
     ACCESS_TTL_SECONDS
   );
@@ -362,7 +362,7 @@ authRoutes.post("/refresh", async (c) => {
         }
         const secret = await resolveJwtSecret(c.env);
         const { token: accessToken, expiresAt } = await signJwt(
-          { sub: user.id, role: user.role_id, admin: user.admin_access },
+          { typ: "access", sub: user.id, role: user.role_id, admin: user.admin_access },
           secret,
           ACCESS_TTL_SECONDS
         );
@@ -466,7 +466,7 @@ authRoutes.post("/refresh", async (c) => {
 
   const secret = await resolveJwtSecret(c.env);
   const { token: accessToken, expiresAt } = await signJwt(
-    { sub: user.id, role: user.role_id, admin: user.admin_access },
+    { typ: "access", sub: user.id, role: user.role_id, admin: user.admin_access },
     secret,
     ACCESS_TTL_SECONDS
   );

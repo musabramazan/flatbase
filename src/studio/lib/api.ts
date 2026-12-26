@@ -15,6 +15,10 @@ let tokenGetter: () => string | null = () => null;
 let refreshHandler: (() => Promise<string | null>) | null = null;
 let inflightRefresh: Promise<string | null> | null = null;
 
+export function getAccessToken(): string | null {
+  return tokenGetter();
+}
+
 export function configureApiClient(options: {
   getToken: () => string | null;
   onRefresh: () => Promise<string | null>;

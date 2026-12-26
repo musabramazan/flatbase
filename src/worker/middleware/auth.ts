@@ -226,8 +226,10 @@ export const attachAuth: MiddlewareHandler<{ Bindings: Env; Variables: AppVariab
       }
     } else {
       const secret = await resolveJwtSecret(c.env);
-      const claims = await verifyJwt<{ sub?: string }>(token, secret);
-      if (claims?.sub) {
+      const claims = await verifyJwt<{ sub?: string; typ?: string }>(token, secret);
+      // Only accept session access JWTs (typ === "access" or legacy untyped session JWTs).
+      // Reject purpose-scoped tickets (r2_up, r2_multipart, rt, asset, preview, etc.).
+      if (claims?.sub && (claims.typ === undefined || claims.typ === "access")) {
         user = await loadUserById(c.env.DB, claims.sub);
       } else if (isSecretKeyPrefix(token)) {
         const tokenHash = await sha256Hex(token);

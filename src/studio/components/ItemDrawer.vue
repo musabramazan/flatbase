@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import type { CmsFile, CmsRevision, CollectionSchema, FieldMeta, ListItemsResponse } from "@shared/types";
-import { apiFetch, ApiError } from "@/lib/api";
+import { apiFetch, ApiError, getAccessToken } from "@/lib/api";
 import { sanitizeImageSrc } from "@/lib/display";
 import { formatDisplayTemplate, humanizeName } from "@/lib/utils";
 import { useSchemaStore } from "@/stores/schema";
@@ -59,7 +59,7 @@ async function fetchLatestWithEtag(populateForm = false) {
   const pk = props.item[props.collection.primaryKey];
   if (pk === undefined || pk === null) return;
   try {
-    const token = localStorage.getItem("flatbase_access_token");
+    const token = getAccessToken();
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(
