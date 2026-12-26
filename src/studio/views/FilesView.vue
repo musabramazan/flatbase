@@ -479,7 +479,7 @@ async function copyAssetUrl(urlPath: string) {
         <div class="flex h-36 w-full items-center justify-center overflow-hidden bg-ground">
           <img
             v-if="file.type.startsWith('image/')"
-            :src="file.url"
+            :src="file.preview_url || file.url"
             :alt="file.title || file.filename_download"
             class="h-full w-full object-cover transition-transform duration-150 group-hover:scale-[1.03]"
           />
@@ -528,7 +528,7 @@ async function copyAssetUrl(urlPath: string) {
                 <div class="flex items-center gap-3">
                   <img
                     v-if="file.type.startsWith('image/')"
-                    :src="file.url"
+                    :src="file.preview_url || file.url"
                     :alt="file.filename_download"
                     class="h-8 w-8 shrink-0 rounded-[4px] border border-line object-cover"
                   />
@@ -593,7 +593,7 @@ async function copyAssetUrl(urlPath: string) {
         <div class="overflow-hidden rounded-[8px] border border-line bg-ground">
           <img
             v-if="selectedFile.type.startsWith('image/')"
-            :src="selectedFile.url"
+            :src="selectedFile.preview_url || selectedFile.url"
             :alt="selectedFile.filename_download"
             class="max-h-56 w-full object-contain"
           />

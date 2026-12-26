@@ -6,7 +6,7 @@ import {
   type VisualEditMode,
   type VisualEditTarget,
   type VisualSavedDetail,
-} from "./protocol";
+} from "./protocol.js";
 
 export type { VisualEditMode, VisualEditTarget, VisualSavedDetail };
 

@@ -7,7 +7,7 @@ import {
   type VisualEditMode,
   type VisualEditTarget,
   type VisualSavedDetail,
-} from "./protocol";
+} from "./protocol.js";
 
 export interface ApplyOptions {
   /**

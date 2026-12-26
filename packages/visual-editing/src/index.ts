@@ -1,9 +1,9 @@
-export { apply, type ApplyOptions, type VisualEditingHandle } from "./client";
+export { apply, type ApplyOptions, type VisualEditingHandle } from "./client.js";
 export {
   createVisualEditorHost,
   type VisualEditorHostHandle,
   type VisualEditorHostOptions,
-} from "./host";
+} from "./host.js";
 export {
   normalizeOrigins,
   parseAttr,
@@ -14,4 +14,4 @@ export {
   type VisualEditMode,
   type VisualEditTarget,
   type VisualSavedDetail,
-} from "./protocol";
+} from "./protocol.js";

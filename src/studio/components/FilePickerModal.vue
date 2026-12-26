@@ -198,7 +198,7 @@ function formatBytes(bytes: number): string {
               <div class="flex h-24 w-full items-center justify-center overflow-hidden bg-ground">
                 <img
                   v-if="file.type.startsWith('image/')"
-                  :src="file.url"
+                  :src="file.preview_url || file.url"
                   :alt="file.title || file.filename_download"
                   class="h-full w-full object-cover transition-transform duration-150 group-hover:scale-[1.03]"
                 />

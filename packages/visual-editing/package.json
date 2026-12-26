@@ -1,16 +1,47 @@
 {
   "name": "@flatbase/visual-editing",
-  "version": "0.1.0",
+  "version": "1.5.0",
   "description": "Zero-dependency client overlay and host bridge for Flatbase Visual Editing.",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./client": "./src/client.ts",
-    "./host": "./src/host.ts",
-    "./protocol": "./src/protocol.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js"
+    },
+    "./host": {
+      "types": "./dist/host.d.ts",
+      "import": "./dist/host.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol.d.ts",
+      "import": "./dist/protocol.js"
+    }
   },
   "files": [
-    "src"
+    "dist",
+    "README.md"
   ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "keywords": [
+    "flatbase",
+    "visual-editing",
+    "headless-cms",
+    "cloudflare-d1",
+    "live-preview"
+  ],
+  "homepage": "https://flatbase.dev/docs/data-and-studio/visual-editing",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/musabramazan/flatbase.git",
+    "directory": "packages/visual-editing"
+  },
   "license": "MIT"
 }

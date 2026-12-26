@@ -450,6 +450,8 @@ export interface CmsFile {
   uploaded_on: string;
   modified_on: string;
   url: string;
+  /** Short-lived signed URL returned to authorized callers for private asset thumbnails/previews. */
+  preview_url?: string;
 }
 
 export type ActivityAction = "create" | "update" | "delete" | "login" | "upload" | "ddl";

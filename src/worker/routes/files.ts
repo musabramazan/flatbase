@@ -400,9 +400,25 @@ fileRoutes.get("/files", requireAuth, async (c) => {
   const [countRes, listRes] = await c.env.DB.batch([countStmt, listStmt]);
   const totalCount = (countRes?.results?.[0] as { count: number } | undefined)?.count ?? 0;
   const rows = (listRes?.results ?? []) as RawFileRow[];
+  const serialized = rows.map(serializeFileRow);
+  const hasPrivate = serialized.some((f) => f.visibility === "private");
+  if (hasPrivate) {
+    const secret = await resolveJwtSecret(c.env);
+    await Promise.all(
+      serialized.map(async (file) => {
+        if (file.visibility !== "private") return;
+        const { token: sig } = await signJwt(
+          { sub: file.id, typ: "asset", fid: file.id, disp: "inline" },
+          secret,
+          900
+        );
+        file.preview_url = `/api/assets/${file.id}?sig=${encodeURIComponent(sig)}`;
+      })
+    );
+  }
 
   return c.json({
-    data: rows.map(serializeFileRow),
+    data: serialized,
     meta: {
       total_count: totalCount,
       limit,
@@ -943,7 +959,17 @@ fileRoutes.get("/files/:id", requireAuth, async (c) => {
   }
   const user = c.get("user")!;
   assertCanAccessFile(user, row, "read");
-  return c.json({ data: serializeFileRow(row) });
+  const serialized = serializeFileRow(row);
+  if (serialized.visibility === "private") {
+    const secret = await resolveJwtSecret(c.env);
+    const { token: sig } = await signJwt(
+      { sub: serialized.id, typ: "asset", fid: serialized.id, disp: "inline" },
+      secret,
+      900
+    );
+    serialized.preview_url = `/api/assets/${serialized.id}?sig=${encodeURIComponent(sig)}`;
+  }
+  return c.json({ data: serialized });
 });
 
 fileRoutes.post("/files", async (c) => {
