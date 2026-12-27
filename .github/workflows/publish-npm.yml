@@ -20,8 +20,10 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-          registry-url: "https://registry.npmjs.org"
+          node-version: 22
+
+      - name: Upgrade npm for OIDC Trusted Publishing
+        run: npm install -g npm@latest
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -36,12 +38,20 @@ jobs:
 
       - name: Publish @flatbase/core
         working-directory: packages/core
-        run: npm publish --access public --provenance || true
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "@flatbase/core@${VERSION}" version >/dev/null 2>&1; then
+            echo "@flatbase/core@${VERSION} is already published — skipping."
+          else
+            npm publish --access public --provenance
+          fi
 
       - name: Publish @flatbase/visual-editing
         working-directory: packages/visual-editing
-        run: npm publish --access public --provenance || true
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "@flatbase/visual-editing@${VERSION}" version >/dev/null 2>&1; then
+            echo "@flatbase/visual-editing@${VERSION} is already published — skipping."
+          else
+            npm publish --access public --provenance
+          fi
