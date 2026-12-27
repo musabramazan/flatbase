@@ -62,7 +62,7 @@ const communityLinks = [
   {
     icon: "i-lucide-rocket",
     label: "Deploy to Cloudflare",
-    to: "https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase",
+    to: "https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase-starter",
     target: "_blank",
   },
 ];

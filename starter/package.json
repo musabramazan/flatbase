@@ -1,0 +1,21 @@
+{
+  "name": "flatbase-starter",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare": "flatbase prepare",
+    "dev": "flatbase prepare && wrangler dev",
+    "build": "flatbase prepare",
+    "db:migrate:local": "flatbase prepare && wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "flatbase prepare && wrangler d1 migrations apply DB --remote",
+    "deploy": "flatbase prepare && wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "update": "pnpm up @flatbase/core && pnpm run deploy"
+  },
+  "dependencies": {
+    "@flatbase/core": "^1.5.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.80.0"
+  }
+}

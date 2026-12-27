@@ -9,7 +9,7 @@
 
 A Cloudflare-native headless CMS, data studio, and multi-tenant backend for D1.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase-starter)
 
 **[Documentation](https://flatbase.dev/)** · **[Quickstart](https://flatbase.dev/docs/getting-started/quickstart)** · **[MCP Server](https://flatbase.dev/docs/ai-and-mcp/mcp-server)** · **[Releases](https://github.com/musabramazan/flatbase/releases)**
 

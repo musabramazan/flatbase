@@ -140,7 +140,7 @@ const searchTerm = ref("");
           variant="solid"
           size="sm"
           trailing-icon="i-lucide-arrow-up-right"
-          to="https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase"
+          to="https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase-starter"
           target="_blank"
           class="hidden rounded-lg md:inline-flex"
         />

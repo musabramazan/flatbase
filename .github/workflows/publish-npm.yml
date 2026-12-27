@@ -1,0 +1,47 @@
+name: Publish npm Packages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck & static security check
+        run: pnpm run typecheck && pnpm run security:static
+
+      - name: Build @flatbase/core and @flatbase/visual-editing
+        run: |
+          pnpm run build:core
+          ./node_modules/.bin/tsc -p packages/visual-editing/tsconfig.json
+
+      - name: Publish @flatbase/core
+        working-directory: packages/core
+        run: npm publish --access public --provenance || true
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish @flatbase/visual-editing
+        working-directory: packages/visual-editing
+        run: npm publish --access public --provenance || true
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

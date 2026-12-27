@@ -75,7 +75,7 @@ useHead({
 });
 
 const DEPLOY_URL =
-  "https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase";
+  "https://deploy.workers.cloudflare.com/?url=https://github.com/musabramazan/flatbase-starter";
 const REPO_URL = "https://github.com/musabramazan/flatbase";
 
 const copiedCmd = ref(false);

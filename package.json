@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:core": "vite build && node scripts/build-core-package.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.worker.json && vue-tsc --noEmit -p tsconfig.app.json",
     "cf-typegen": "wrangler types",
